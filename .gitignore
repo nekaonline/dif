@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# ابزارهای تست و تحلیل
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# داده‌های اجرایی (دیتابیس، فایل‌های بارگذاری، پشتیبان‌ها، لاگ‌ها)
+data/
+
+# فایل‌های نمونه تولیدشده
+samples/
+
+# خروجی بسته‌بندی
+build/
+dist/
+*.spec
+
+*.log
+.DS_Store
+Thumbs.db
