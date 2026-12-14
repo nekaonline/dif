@@ -1,6 +1,6 @@
 /* فهرست پرونده‌های مغایرت */
 import { api, query } from '../api.js';
-import ui, { icon, esc, fa, pct, toast, debounce } from '../ui.js';
+import ui, { icon, esc, fa, faYear, pct, toast, debounce } from '../ui.js';
 
 async function render(root, ctx) {
   const filters = { q: '', year: '', month: '', doctor_id: '', page: 1 };
@@ -47,7 +47,7 @@ async function render(root, ctx) {
   try {
     facets = await api.get('/api/runs/facets');
     facets.years.forEach((year) => {
-      yearSelect.insertAdjacentHTML('beforeend', `<option value="${year}">سال ${fa(year)}</option>`);
+      yearSelect.insertAdjacentHTML('beforeend', `<option value="${year}">سال ${faYear(year)}</option>`);
     });
     facets.doctors.forEach((doctor) => {
       doctorSelect.insertAdjacentHTML('beforeend', `<option value="${doctor.id}">${esc(doctor.name)}</option>`);

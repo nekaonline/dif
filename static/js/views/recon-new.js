@@ -1,6 +1,6 @@
 /* مغایرت‌گیری جدید: انتخاب پزشک و دوره، بارگذاری فایل‌ها، پیش‌نمایش و ثبت */
 import { api } from '../api.js';
-import ui, { icon, esc, fa, pct, bytes, toast } from '../ui.js';
+import ui, { icon, esc, fa, faYear, pct, bytes, toast } from '../ui.js';
 
 const FIELD_LABELS = {
   patient_name: 'نام و نام خانوادگی بیمار',
@@ -148,7 +148,7 @@ function renderStepOne() {
             <div class="field">
               <label>سال شمسی</label>
               <select class="select" data-year>
-                ${years.map((year) => `<option value="${year}" ${year === state.year ? 'selected' : ''}>${fa(year)}</option>`).join('')}
+                ${years.map((year) => `<option value="${year}" ${year === state.year ? 'selected' : ''}>${faYear(year)}</option>`).join('')}
               </select>
             </div>
             <div class="field">

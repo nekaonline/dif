@@ -1,6 +1,6 @@
 /* گزارش‌های تحلیلی (۱۰ گزارش) با نمودار، جدول، خروجی اکسل و چاپ */
 import { api, query } from '../api.js';
-import ui, { icon, esc, fa, pct, toast } from '../ui.js';
+import ui, { icon, esc, fa, faYear, pct, toast } from '../ui.js';
 import { drawChartIn, destroyAllCharts } from '../charts.js';
 
 const REPORT_ICONS = {
@@ -84,7 +84,7 @@ async function render(root, ctx) {
       <div class="report-filters no-print">
         <span class="label">سال</span>
         <select class="select" data-f-year>
-          ${years.map((year) => `<option value="${year}" ${year === state.year ? 'selected' : ''}>${fa(year)}</option>`).join('')}
+          ${years.map((year) => `<option value="${year}" ${year === state.year ? 'selected' : ''}>${faYear(year)}</option>`).join('')}
         </select>
         <span class="label">ماه</span>
         <select class="select" data-f-month>
@@ -117,7 +117,7 @@ async function render(root, ctx) {
     }
 
     const doctorName = state.doctors.find((doctor) => String(doctor.id) === String(state.doctor_id))?.name;
-    const period = `${state.month ? ctx.meta.months.find((month) => month.value === Number(state.month))?.label + ' ' : ''}${state.year}${doctorName ? ' · ' + doctorName : ''}`;
+    const period = `${state.month ? ctx.meta.months.find((month) => month.value === Number(state.month))?.label + ' ' : ''}${faYear(state.year)}${doctorName ? ' · ' + doctorName : ''}`;
     const hospital = ctx.settings?.general?.hospital_name || ctx.meta.hospital_name || '';
 
     reportHost.innerHTML = `
