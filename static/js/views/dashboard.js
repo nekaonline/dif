@@ -1,6 +1,6 @@
 /* داشبورد مدیریتی */
 import { api, query } from '../api.js';
-import ui, { icon, esc, fa, pct } from '../ui.js';
+import ui, { icon, esc, fa, faYear, pct } from '../ui.js';
 import { drawChartIn } from '../charts.js';
 
 function kpiCard({ label, value, suffix = '', foot = '', iconName = 'activity', gradient = false, href = '' }) {
@@ -30,7 +30,7 @@ async function render(root, ctx) {
       </div>
       <div class="actions">
         <select class="select" data-year style="min-width:110px">
-          ${years.map((year) => `<option value="${year}" ${year === selectedYear ? 'selected' : ''}>سال ${fa(year)}</option>`).join('')}
+          ${years.map((year) => `<option value="${year}" ${year === selectedYear ? 'selected' : ''}>سال ${faYear(year)}</option>`).join('')}
         </select>
         <button class="btn" data-refresh>${icon('refresh', 17)} بازخوانی</button>
         ${ctx.can('recon.run') ? `<a class="btn btn-primary" href="#/recon/new">${icon('plus', 17)} مغایرت‌گیری جدید</a>` : ''}

@@ -175,6 +175,8 @@ node --check static/js/app.js      # (اختیاری) سینتکس ماژول‌
 | بازگردانی و engine | پس از بازگردانی باید `engine.dispose()` شود و نشست جدید ساخته شود |
 | Chart.js | در هر تغییر مسیر `destroyAllCharts()` لازم است؛ وگرنه canvasهای قدیمی نشت می‌کنند |
 | hashchange دوبار | روتر با `scheduleRoute` دیبانس شده است تا رندر هم‌زمان و درخواست تکراری رخ ندهد |
+| آیتم‌های گرید `.shell` | `.sidebar-backdrop` باید در دسکتاپ `display:none` باشد؛ وگرنه سومین آیتم گرید می‌شود و `.main` به ردیف دوم می‌رود |
+| جداکننده هزارگان سال | `Intl.NumberFormat('fa-IR')` سال ۱۴۰۴ را «۱٬۴۰۴» نشان می‌دهد؛ برای سال از `faYear()` (با `useGrouping:false`) استفاده کنید |
 | localStorage | در iframeهای سندباکس ممکن است throw کند؛ همه‌جا در try/catch |
 | fetch نسبی | `api.js` مسیر نسبی می‌فرستد؛ در تست‌های Node باید به مبدأ سرور تبدیل شود |
 | تاریخ در `Run` | `Run` هم `period` رشته‌ای دارد و هم `year/month`؛ گزارش‌ها به `year/month` تکیه می‌کنند |

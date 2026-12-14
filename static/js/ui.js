@@ -61,6 +61,7 @@ export function icon(name, size = 18, cls = '') {
 }
 
 const NUMBER_FORMAT = new Intl.NumberFormat('fa-IR');
+const YEAR_FORMAT = new Intl.NumberFormat('fa-IR', { useGrouping: false });
 const PERCENT_FORMAT = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 });
 
 export function esc(value) {
@@ -78,6 +79,14 @@ export function fa(value) {
   const number = Number(value);
   if (Number.isNaN(number)) return esc(value);
   return NUMBER_FORMAT.format(number);
+}
+
+/** سال و شماره‌های چهاررقمی نباید جداکننده هزارگان بگیرند (۱۴۰۴ نه ۱٬۴۰۴) */
+export function faYear(value) {
+  if (value === null || value === undefined || value === '') return '';
+  const number = Number(value);
+  if (!Number.isFinite(number)) return esc(value);
+  return YEAR_FORMAT.format(Math.trunc(number));
 }
 
 export function pct(value) {
@@ -322,7 +331,7 @@ export function formatDateTime(value) {
 }
 
 export default {
-  icon, esc, fa, pct, bytes, initials, debounce, toast, openModal, confirmDialog, setLoading,
+  icon, esc, fa, faYear, pct, bytes, initials, debounce, toast, openModal, confirmDialog, setLoading,
   field, alertBox, emptyState, statusBadge, typeBadge, categoryBadge, pager, bindPager,
   spinnerBlock, formatDateTime, copyText, downloadLink,
 };

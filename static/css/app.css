@@ -94,6 +94,9 @@ button { cursor: pointer; }
 
 /* ---------------------------------------------------------------- layout */
 .shell { display: grid; grid-template-columns: var(--sidebar-w) 1fr; min-height: 100vh; }
+/* پس‌زمینه منوی موبایل باید در دسکتاپ کاملاً از جریان گرید خارج باشد،
+   وگرنه یک آیتم سوم در گرید می‌شود و محتوای اصلی به ردیف بعد می‌رود. */
+.sidebar-backdrop { display: none; }
 .sidebar {
   position: sticky; top: 0; height: 100vh; overflow-y: auto; color: #fff;
   background: linear-gradient(170deg, var(--g1) 0%, var(--g2) 45%, var(--g3) 130%);
