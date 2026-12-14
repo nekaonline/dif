@@ -45,6 +45,8 @@ class ReconOptions:
     filter_period: bool = True
     include_other_doctors: bool = False
     date_order: str = "auto"  # auto | day_month | month_day
+    auto_learn_services: bool = True
+    auto_create_doctors: bool = True
     hospital_name: str = ""
 
     @classmethod
@@ -68,6 +70,8 @@ class ReconOptions:
             filter_period=bool(data.get("filter_period", True)),
             include_other_doctors=bool(data.get("include_other_doctors", False)),
             date_order=date_order,
+            auto_learn_services=bool(data.get("auto_learn_services", True)),
+            auto_create_doctors=bool(data.get("auto_create_doctors", True)),
             hospital_name=str(data.get("hospital_name", "")),
         )
 

@@ -21,3 +21,17 @@ def test_years_have_no_thousand_separator():
         text = (ROOT / "static/js/views" / f"{view}.js").read_text(encoding="utf-8")
         assert "faYear" in text, f"{view} از faYear استفاده نمی‌کند"
         assert "${fa(year)}" not in text, f"{view} سال را با جداکننده هزارگان نشان می‌دهد"
+
+
+def test_wizard_exposes_split_and_learning_modes():
+    """حالت تفکیک چند پزشک و یادگیری خدمات باید در ویزارد و تنظیمات موجود باشد."""
+    wizard = (ROOT / "static/js/views/recon-new.js").read_text(encoding="utf-8")
+    assert "همهٔ پزشکان فایل — تفکیک خودکار" in wizard
+    assert "form.append('split_doctors'" in wizard
+    assert "auto_create_doctors" in wizard
+    assert "auto_learn_services" in wizard
+    assert "renderSplitPreview" in wizard and "renderSplitResult" in wizard
+
+    settings = (ROOT / "static/js/views/settings.js").read_text(encoding="utf-8")
+    assert 'data-f="auto_learn_services"' in settings
+    assert 'data-f="auto_create_doctors"' in settings

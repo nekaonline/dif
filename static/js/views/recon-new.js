@@ -53,6 +53,8 @@ async function render(root, ctx) {
       date_order: comparison.date_order || 'auto',
       include_other_doctors: Boolean(comparison.include_other_doctors),
       filter_period: comparison.filter_period !== false,
+      auto_learn_services: comparison.auto_learn_services !== false,
+      auto_create_doctors: comparison.auto_create_doctors !== false,
     },
     tempId: '',
     preview: null,
@@ -113,7 +115,12 @@ function setStep(step) {
 }
 
 function doctorName() {
+  if (state.doctorId === 'all') return 'همهٔ پزشکان فایل';
   return state.doctors.find((doctor) => doctor.id === state.doctorId)?.full_name || '';
+}
+
+function isSplitMode() {
+  return state.doctorId === 'all';
 }
 
 function renderStep() {
@@ -139,10 +146,14 @@ function renderStepOne() {
           <div class="field">
             <label>پزشک</label>
             <select class="select" data-doctor>
+              <option value="all" ${state.doctorId === 'all' ? 'selected' : ''}>همهٔ پزشکان فایل — تفکیک خودکار</option>
               ${state.doctors.map((doctor) => `<option value="${doctor.id}" ${doctor.id === state.doctorId ? 'selected' : ''}>
                 ${esc(doctor.full_name)}${doctor.specialty ? ` — ${esc(doctor.specialty)}` : ''}</option>`).join('')}
             </select>
-            <div class="hint">لیست پزشکان از بخش مدیریت پزشکان خوانده می‌شود.</div>
+            <div class="hint">
+              اگر فایل HIS چند پزشک دارد، «تفکیک خودکار» را انتخاب کنید؛ هر پزشک پروندهٔ جداگانه می‌گیرد.
+              پزشکان ناشناخته در صورت فعال بودن گزینهٔ هوشمند، خودکار ساخته می‌شوند.
+            </div>
           </div>
           <div class="form-row">
             <div class="field">
@@ -189,6 +200,16 @@ function renderStepOne() {
             <span class="txt"><strong>ردیف‌های سایر پزشکان هم بررسی شود</strong>
               <span>اگر فایل HIS چند پزشک دارد و می‌خواهید همه لحاظ شوند.</span></span>
           </label>
+          <label class="checkbox">
+            <input type="checkbox" data-option="auto_learn_services" ${state.options.auto_learn_services ? 'checked' : ''}>
+            <span class="txt"><strong>یادگیری خودکار خدمات جدید</strong>
+              <span>خدمات فایل که در کاتالوگ نیستند ولی دسته‌شان قابل تشخیص است، هنگام ثبت نهایی خودکار به کاتالوگ اضافه می‌شوند.</span></span>
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" data-option="auto_create_doctors" ${state.options.auto_create_doctors ? 'checked' : ''}>
+            <span class="txt"><strong>ساخت خودکار پزشکان ناشناخته</strong>
+              <span>در حالت تفکیک خودکار، پزشکی که در سیستم ثبت نشده است با نام همان فایل ساخته می‌شود.</span></span>
+          </label>
 
           <details class="mt-10">
             <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--primary)">تنظیمات پیشرفته</summary>
@@ -232,7 +253,7 @@ function renderStepOne() {
     </div>`;
 
   body.querySelector('[data-doctor]').addEventListener('change', (event) => {
-    state.doctorId = Number(event.target.value);
+    state.doctorId = event.target.value === 'all' ? 'all' : Number(event.target.value);
   });
   body.querySelector('[data-year]').addEventListener('change', (event) => {
     state.year = Number(event.target.value);
@@ -391,7 +412,8 @@ function renderStepTwo() {
       const form = new FormData();
       if (state.hisFile) form.append('his_file', state.hisFile);
       if (state.insuranceFile) form.append('insurance_file', state.insuranceFile);
-      form.append('doctor_id', state.doctorId);
+      form.append('doctor_id', state.doctorId === 'all' ? 0 : state.doctorId);
+      form.append('split_doctors', state.doctorId === 'all' ? '1' : '0');
       form.append('year', state.year);
       form.append('month', state.month);
       form.append('options', JSON.stringify(state.options));
@@ -548,6 +570,10 @@ function renderPreview() {
     renderStepTwo();
     return;
   }
+  if (preview.split_doctors) {
+    renderSplitPreview();
+    return;
+  }
   const summary = preview.summary || {};
   const unknown = preview.unknown_values || [];
 
@@ -573,6 +599,8 @@ function renderPreview() {
           'danger') : ''}
       </div>
     </div>
+
+    ${learnedCard(preview.learned_services)}
 
     <div class="grid grid-2">
       ${filePreviewCard('his', preview.his)}
@@ -696,7 +724,8 @@ async function reanalyze(body) {
   buttons.forEach((button) => { button.disabled = true; });
   try {
     const form = new FormData();
-    form.append('doctor_id', state.doctorId);
+    form.append('doctor_id', state.doctorId === 'all' ? 0 : state.doctorId);
+    form.append('split_doctors', state.doctorId === 'all' ? '1' : '0');
     form.append('year', state.year);
     form.append('month', state.month);
     form.append('options', JSON.stringify(state.options));
@@ -715,6 +744,250 @@ async function reanalyze(body) {
   }
 }
 
+/* ------------------------------------------------- split preview (multi doctor) */
+function splitPills(summary) {
+  return `${summaryPills(summary)}
+    <div class="stat-row mt-10">
+      <span class="stat-pill blue">${icon('stethoscope', 14)} پزشکان فایل <b>${fa(summary.doctors || 0)}</b></span>
+      <span class="stat-pill amber">${icon('plus', 14)} پزشک جدید <b>${fa(summary.new_doctors || 0)}</b></span>
+      <span class="stat-pill red">${icon('shield', 14)} بیمه بی‌پزشک <b>${fa(summary.unassigned_insurance || 0)}</b></span>
+      <span class="stat-pill violet">${icon('copy', 14)} بیمه مبهم <b>${fa(summary.ambiguous_insurance || 0)}</b></span>
+    </div>`;
+}
+
+function learnedCard(services) {
+  if (!services?.length) return '';
+  return `
+    <div class="card mt-16">
+      <div class="card-head">
+        <span class="ri-icon" style="width:36px;height:36px">${icon('sparkle', 18)}</span>
+        <div><h3>خدمات جدیدی که یاد گرفته می‌شوند</h3>
+          <div class="sub">این خدمات در کاتالوگ نیستند ولی دسته‌شان از روی متن تشخیص داده شد؛ با ثبت نهایی خودکار اضافه می‌شوند.</div></div>
+        <div class="spacer"></div>
+        <span class="badge green">${fa(services.length)} خدمت</span>
+      </div>
+      <div class="card-body">
+        <div class="flex gap-6" style="flex-wrap:wrap">
+          ${services.map((item) => `<span class="badge gray" style="gap:6px;padding:5px 9px">
+            ${esc(item.name)}
+            <span class="badge blue" style="font-size:10px">${esc(item.category_label)}</span>
+            <span class="muted">${fa(item.count)} ردیف</span>
+          </span>`).join('')}
+        </div>
+      </div>
+    </div>`;
+}
+
+function splitUnknownCard(values) {
+  if (!values?.length) return '';
+  return `
+    <div class="card mt-16">
+      <div class="card-head"><div><h3>خدمات ناشناخته (نیازمند دسته‌بندی)</h3>
+        <div class="sub">برای این متن‌ها دسته‌ای تشخیص داده نشد. دسته را انتخاب و با «+» به کاتالوگ اضافه کنید؛ در ثبت نهایی استفاده می‌شود.</div></div></div>
+      <div class="card-body">
+        <div class="flex gap-6" style="flex-wrap:wrap">
+          ${values.map((value) => `
+            <span class="badge gray" style="gap:6px;padding:4px 8px">
+              ${esc(value)}
+              ${state.ctx.can('catalog.manage') ? `<select class="status-select" data-unknown-cat style="min-height:24px;font-size:10px">
+                ${CATEGORIES.filter((cat) => cat.value !== 'unknown').map((cat) => `<option value="${cat.value}">${esc(cat.label)}</option>`).join('')}
+              </select>
+              <button class="btn btn-sm btn-ghost" data-add-catalog="${esc(value)}" style="min-height:22px;padding:0 4px">+</button>` : ''}
+            </span>`).join('')}
+        </div>
+      </div>
+    </div>`;
+}
+
+function splitDoctorRows(doctors) {
+  return (doctors || []).map((doctor) => {
+    const stats = doctor.summary || {};
+    return `<tr>
+      <td>
+        <div class="strong">${esc(doctor.name)}</div>
+        ${doctor.raw_name !== doctor.name ? `<div class="hint">در فایل: ${esc(doctor.raw_name)}</div>` : ''}
+      </td>
+      <td>${doctor.doctor_id ? '<span class="badge green">ثبت‌شده</span>'
+        : doctor.is_new ? '<span class="badge amber">پزشک جدید</span>'
+        : '<span class="badge gray">بدون پزشک</span>'}</td>
+      <td class="num">${fa(doctor.his_rows || 0)}</td>
+      <td class="num">${fa(doctor.insurance_rows || 0)}</td>
+      <td class="num">${fa(stats.matched || 0)}</td>
+      <td class="num ${(stats.his_only || 0) ? 'text-red' : ''}">${fa(stats.his_only || 0)}</td>
+      <td class="num ${(stats.insurance_only || 0) ? 'text-red' : ''}">${fa(stats.insurance_only || 0)}</td>
+      <td class="num"><span class="badge ${(stats.mismatch_total || 0) ? 'red' : 'green'}">${fa(stats.mismatch_total || 0)}</span></td>
+    </tr>`;
+  }).join('');
+}
+
+async function refreshSplitPreview() {
+  const body = document.getElementById('wizard-body');
+  const form = new FormData();
+  form.append('temp_id', state.tempId);
+  form.append('doctor_id', '0');
+  form.append('split_doctors', '1');
+  form.append('year', state.year);
+  form.append('month', state.month);
+  form.append('options', JSON.stringify(state.options));
+  form.append('mappings', JSON.stringify(state.mappings || {}));
+  try {
+    const data = await api.upload('/api/recon/preview', form);
+    state.preview = data;
+    state.tempId = data.temp_id;
+    renderPreview();
+  } catch (error) {
+    const box = body.querySelector('#wizard-error');
+    if (box) box.innerHTML = ui.alertBox(esc(error.message), 'danger');
+    else toast(error.message, 'error');
+  }
+}
+
+function renderSplitPreview() {
+  const body = document.getElementById('wizard-body');
+  const preview = state.preview;
+  const summary = preview.summary || {};
+  const doctors = preview.doctors || [];
+  const runCount = doctors.length + ((summary.unassigned_insurance || 0) + (summary.ambiguous_insurance || 0) ? 1 : 0);
+
+  body.innerHTML = `
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h3>تفکیک خودکار پزشکان — ${esc(preview.period.label)}</h3>
+          <div class="sub">ردیف‌های فایل HIS بر اساس نام پزشک جدا شدند و ردیف‌های بیمه به پزشک همان بیمار/روز تخصیص یافتند.</div>
+        </div>
+        <div class="spacer"></div>
+        <span class="badge ${summary.mismatch_total ? 'red' : 'green'}">${fa(summary.mismatch_total || 0)} مغایرت کل</span>
+      </div>
+      <div class="card-body">
+        ${splitPills(summary)}
+        ${(preview.warnings || []).length ? `<div class="mt-16">
+          ${preview.warnings.map((warning) => ui.alertBox(esc(warning), 'warn')).join('')}
+        </div>` : ''}
+        <div class="alert info mt-16">${icon('info', 18)}
+          <div>برای هر پزشک یک پروندهٔ مستقل ساخته می‌شود. ردیف‌های بیمه‌ای که پزشکشان مشخص نیست در پروندهٔ «بیمه بدون پزشک» ثبت می‌شوند تا از دست نروند.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mt-16">
+      <div class="card-head"><div><h3>پزشکان شناسایی‌شده در فایل</h3>
+        <div class="sub">${fa(doctors.length)} پزشک/گروه · ${fa(runCount)} پرونده ساخته می‌شود</div></div></div>
+      <div class="card-body">
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr>
+              <th>پزشک</th><th>وضعیت</th><th class="num">HIS</th><th class="num">بیمه</th>
+              <th class="num">مطابق</th><th class="num">فقط HIS</th><th class="num">فقط بیمه</th><th class="num">مغایرت</th>
+            </tr></thead>
+            <tbody>${doctors.length ? splitDoctorRows(doctors)
+              : `<tr><td colspan="8" class="table-empty">پزشکی در فایل HIS پیدا نشد</td></tr>`}</tbody>
+          </table>
+        </div>
+        <div class="grid grid-2 mt-16">
+          <label class="checkbox" style="padding-top:0">
+            <input type="checkbox" data-split-option="auto_create_doctors" ${state.options.auto_create_doctors ? 'checked' : ''}>
+            <span class="txt"><strong>ساخت خودکار پزشکان ناشناخته</strong>
+              <span>پزشکانی که در سیستم نیستند با نام فایل ساخته می‌شوند.</span></span>
+          </label>
+          <label class="checkbox" style="padding-top:0">
+            <input type="checkbox" data-split-option="auto_learn_services" ${state.options.auto_learn_services ? 'checked' : ''}>
+            <span class="txt"><strong>یادگیری خودکار خدمات جدید</strong>
+              <span>خدمات تشخیص‌داده‌شده به کاتالوگ اضافه می‌شوند.</span></span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    ${learnedCard(preview.learned_services)}
+    ${splitUnknownCard(preview.unknown_services)}
+
+    <details class="card mt-16">
+      <summary style="cursor:pointer;padding:16px 20px;font-weight:700">${icon('settings', 16)} مشاهده جزئیات فایل‌ها و نقشه ستون‌ها</summary>
+      <div class="grid grid-2" style="padding:0 16px 16px">
+        ${filePreviewCard('his', preview.his)}
+        ${filePreviewCard('insurance', preview.insurance)}
+      </div>
+    </details>
+
+    <div class="card mt-16">
+      <div class="card-head"><div><h3>تنظیمات اعمال‌شده</h3></div></div>
+      <div class="card-body">
+        <div class="flex gap-6" style="flex-wrap:wrap">
+          <span class="badge blue">شیوه تطبیق: ${MATCH_MODES.find((mode) => mode.value === preview.options.category_match_mode)?.label || '—'}</span>
+          <span class="badge ${preview.options.exclude_services ? 'green' : 'gray'}">خدمات: ${preview.options.exclude_services ? 'جدا از مغایرت' : 'شامل مغایرت'}</span>
+          <span class="badge ${preview.options.auto_learn_services ? 'green' : 'gray'}">یادگیری خدمات: ${preview.options.auto_learn_services ? 'فعال' : 'خاموش'}</span>
+          <span class="badge ${preview.options.auto_create_doctors ? 'green' : 'gray'}">ساخت پزشک: ${preview.options.auto_create_doctors ? 'فعال' : 'خاموش'}</span>
+          <span class="badge gray">حداکثر هر دسته در روز: ${fa(preview.options.max_per_category_per_day)}</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="wizard-error" class="mt-10"></div>
+    <div class="flex between items-center mt-16">
+      <button class="btn btn-ghost" data-back>${icon('arrowRight', 16)} بازگشت به فایل‌ها</button>
+      <button class="btn btn-primary btn-lg" data-confirm>${icon('check', 18)} ثبت و ساخت ${fa(runCount)} پرونده</button>
+    </div>`;
+
+  body.querySelectorAll('[data-toggle-map]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const editor = body.querySelector(`[data-map-editor="${button.dataset.toggleMap}"]`);
+      editor.classList.toggle('hidden');
+    });
+  });
+  body.querySelector('[data-reanalyze]')?.addEventListener('click', () => reanalyze(body));
+
+  body.querySelectorAll('[data-split-option]').forEach((input) => {
+    input.addEventListener('change', () => {
+      state.options[input.dataset.splitOption] = input.checked;
+      refreshSplitPreview();
+    });
+  });
+
+  body.querySelectorAll('[data-add-catalog]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const value = button.dataset.addCatalog;
+      const select = button.parentElement.querySelector('[data-unknown-cat]');
+      try {
+        await api.post('/api/catalog', { name: value, category: select.value });
+        toast(`«${value}» به کاتالوگ اضافه شد.`, 'success');
+        await refreshSplitPreview();
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    });
+  });
+
+  body.querySelector('[data-back]').addEventListener('click', () => {
+    setStep(2);
+    renderStepTwo();
+  });
+
+  body.querySelector('[data-confirm]').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const errorBox = body.querySelector('#wizard-error');
+    errorBox.innerHTML = '';
+    ui.setLoading(button, true, 'در حال ساخت پرونده‌ها…');
+    try {
+      const result = await api.post('/api/recon/execute', {
+        temp_id: state.tempId,
+        options: state.options,
+        split_doctors: true,
+        his_override: state.mappings?.his || null,
+        insurance_override: state.mappings?.insurance || null,
+      });
+      state.result = result;
+      state.tempId = '';
+      setStep(4);
+      renderResult();
+      toast(result.message || 'پرونده‌ها ذخیره شدند.', 'success');
+    } catch (error) {
+      errorBox.innerHTML = ui.alertBox(esc(error.message), 'danger');
+      ui.setLoading(button, false);
+    }
+  });
+}
+
 /* -------------------------------------------------------------- result */
 function renderResult() {
   const body = document.getElementById('wizard-body');
@@ -722,6 +995,10 @@ function renderResult() {
   if (!result) {
     setStep(1);
     renderStepOne();
+    return;
+  }
+  if (result.runs) {
+    renderSplitResult();
     return;
   }
   const run = result.run;
@@ -766,6 +1043,92 @@ function renderResult() {
       ui.setLoading(button, false);
     }
   });
+
+  body.querySelector('[data-restart]').addEventListener('click', () => {
+    state.step = 1;
+    state.hisFile = null;
+    state.insuranceFile = null;
+    state.preview = null;
+    state.mappings = null;
+    state.tempId = '';
+    state.result = null;
+    setStep(1);
+    renderStepOne();
+  });
+}
+
+function renderSplitResult() {
+  const body = document.getElementById('wizard-body');
+  const result = state.result;
+  const runs = result.runs || [];
+  const summary = result.summary || {};
+
+  body.innerHTML = `
+    <div class="card">
+      <div class="card-head" style="background:linear-gradient(135deg,var(--soft),#fff)">
+        <span class="kpi-icon" style="width:44px;height:44px">${icon('checkCircle', 24)}</span>
+        <div>
+          <h3>${fa(runs.length)} پرونده مغایرت ساخته شد</h3>
+          <div class="sub">برای هر پزشک یک پروندهٔ مستقل ثبت شد؛ ${esc(result.message || '')}</div>
+        </div>
+      </div>
+      <div class="card-body">
+        ${summaryPills(summary)}
+        ${(result.warnings || []).length ? `<div class="mt-16">
+          ${result.warnings.map((warning) => ui.alertBox(esc(warning), 'warn')).join('')}
+        </div>` : ''}
+      </div>
+    </div>
+
+    <div class="card mt-16">
+      <div class="card-head"><div><h3>پرونده‌های ساخته‌شده</h3>
+        <div class="sub">روی هر پرونده بزنید تا جزئیات و خروجی‌های اکسل را ببینید.</div></div></div>
+      <div class="card-body">
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th>پزشک</th><th class="num">HIS</th><th class="num">بیمه</th>
+              <th class="num">فقط HIS</th><th class="num">فقط بیمه</th><th class="num">مغایرت</th><th></th></tr></thead>
+            <tbody>
+              ${runs.map((item) => {
+                const stats = item.summary || {};
+                return `<tr>
+                  <td class="strong">${esc(item.run.doctor_name || '—')}</td>
+                  <td class="num">${fa(item.his_rows || 0)}</td>
+                  <td class="num">${fa(item.insurance_rows || 0)}</td>
+                  <td class="num">${fa(stats.his_only || 0)}</td>
+                  <td class="num">${fa(stats.insurance_only || 0)}</td>
+                  <td class="num"><span class="badge ${(stats.mismatch_total || 0) ? 'red' : 'green'}">${fa(stats.mismatch_total || 0)}</span></td>
+                  <td><a class="btn btn-sm" href="#/runs/${item.run.id}">${icon('arrowLeft', 14)} جزئیات</a></td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    ${(result.created_doctors || []).length ? `
+      <div class="card mt-16"><div class="card-head"><div><h3>پزشکان ساخته‌شده</h3>
+        <div class="sub">این پزشکان هنگام تفکیک فایل به سیستم اضافه شدند؛ می‌توانید اطلاعاتشان را در مدیریت پزشکان کامل کنید.</div></div></div>
+        <div class="card-body"><div class="flex gap-6" style="flex-wrap:wrap">
+          ${result.created_doctors.map((name) => `<span class="badge amber">${icon('stethoscope', 13)} ${esc(name)}</span>`).join('')}
+        </div></div></div>` : ''}
+
+    ${(result.learned_services || []).length ? `
+      <div class="card mt-16"><div class="card-head"><div><h3>خدمات یاد گرفته‌شده</h3>
+        <div class="sub">این خدمات خودکار به کاتالوگ اضافه شدند و در مغایرت‌گیری‌های بعدی استفاده می‌شوند.</div></div></div>
+        <div class="card-body"><div class="flex gap-6" style="flex-wrap:wrap">
+          ${result.learned_services.map((item) => `<span class="badge gray">${esc(item.name)}
+            <span class="badge blue" style="font-size:10px">${esc(item.category_label)}</span></span>`).join('')}
+        </div></div></div>` : ''}
+
+    <div class="flex between items-center mt-16">
+      <a class="btn btn-ghost" href="#/runs">${icon('list', 16)} همه پرونده‌ها</a>
+      <div class="flex gap-6">
+        <a class="btn" href="#/dashboard">بازگشت به داشبورد</a>
+        <button class="btn btn-primary" data-restart>${icon('plus', 17)} مغایرت‌گیری جدید</button>
+      </div>
+    </div>`;
 
   body.querySelector('[data-restart]').addEventListener('click', () => {
     state.step = 1;

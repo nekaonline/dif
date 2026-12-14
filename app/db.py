@@ -62,6 +62,8 @@ DEFAULT_SETTINGS: dict = {
         "filter_period": True,
         "include_other_doctors": False,
         "date_order": "auto",
+        "auto_learn_services": True,
+        "auto_create_doctors": True,
     },
     "backup": {
         "auto_enabled": True,

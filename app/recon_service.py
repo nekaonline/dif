@@ -111,8 +111,13 @@ def analyze_files(
     his_override: dict | None = None,
     insurance_override: dict | None = None,
     parse_only: bool = False,
+    split_doctors: bool = False,
 ) -> dict:
-    """خواندن، تشخیص ستون، تجزیه و مغایرت‌گیری دو فایل."""
+    """خواندن، تشخیص ستون، تجزیه و مغایرت‌گیری دو فایل.
+
+    در حالت ``split_doctors`` فیلتر پزشک اعمال نمی‌شود تا ردیف‌های همه‌ی
+    پزشکان خوانده شوند و در مرحله‌ی بعد به پرونده‌های جداگانه تفکیک شوند.
+    """
     his_rows, his_sheet = read_excel_rows(his_path)
     insurance_rows, insurance_sheet = read_excel_rows(insurance_path)
 
@@ -130,7 +135,9 @@ def analyze_files(
                 "از بخش «نقشه ستون‌ها» می‌توانید ستون درست را به‌صورت دستی انتخاب کنید.",
             )
 
-    aliases = {name_key(alias) for alias in (doctor.alias_set() if doctor else set()) if alias}
+    aliases = set() if split_doctors else {
+        name_key(alias) for alias in (doctor.alias_set() if doctor else set()) if alias
+    }
     date_order = None if options.date_order == "auto" else options.date_order
 
     his_parsed = parse_records(
@@ -143,7 +150,7 @@ def analyze_files(
         two_part_order=date_order,
         filter_period=options.filter_period,
         doctor_aliases=aliases,
-        include_other_doctors=options.include_other_doctors,
+        include_other_doctors=split_doctors or options.include_other_doctors,
         match_mode=options.match_mode,
     )
     insurance_parsed = parse_records(
@@ -213,11 +220,14 @@ def persist_run(
     options: ReconOptions,
     created_by: int | None,
     is_demo: bool = False,
+    doctor_name_override: str | None = None,
+    extra_warnings: list[str] | None = None,
 ) -> Run:
     """ذخیره پرونده مغایرت، رکوردهای ورودی و مغایرت‌ها."""
+    run_doctor_name = doctor_name_override or (doctor.full_name if doctor else "")
     run = Run(
         doctor_id=doctor.id if doctor else None,
-        doctor_name=doctor.full_name if doctor else "",
+        doctor_name=run_doctor_name,
         year=year,
         month=month,
         his_filename=his_filename,
@@ -285,7 +295,7 @@ def persist_run(
                     jalali_date=row.get("jalali_date", ""),
                     weekday=row.get("weekday", ""),
                     doctor_id=doctor.id if doctor else None,
-                    doctor_name=row.get("doctor_name") or (doctor.full_name if doctor else ""),
+                    doctor_name=row.get("doctor_name") or run_doctor_name,
                     his_service=row.get("his_service", ""),
                     insurance_type=row.get("insurance_type", ""),
                     detail=row.get("detail", ""),
@@ -298,7 +308,11 @@ def persist_run(
     stats["executed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     stats["period"] = f"{year}-{month:02d}"
     run.stats = json.dumps(stats, ensure_ascii=False)
-    run.warnings = json.dumps(recon.warnings, ensure_ascii=False)
+    warnings = list(recon.warnings)
+    for warning in extra_warnings or []:
+        if warning not in warnings:
+            warnings.append(warning)
+    run.warnings = json.dumps(warnings, ensure_ascii=False)
 
     db.commit()
     db.refresh(run)
