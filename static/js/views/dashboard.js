@@ -1,6 +1,6 @@
 /* داشبورد مدیریتی */
 import { api, query } from '../api.js';
-import ui, { icon, esc, fa, faYear, pct } from '../ui.js';
+import ui, { icon, esc, fa, faYear, money, pct } from '../ui.js';
 import { drawChartIn } from '../charts.js';
 
 function kpiCard({ label, value, suffix = '', foot = '', iconName = 'activity', gradient = false, href = '' }) {
@@ -59,6 +59,8 @@ async function render(root, ctx) {
   const hasTrend = data.charts.trend.his_only.some((v) => v) || data.charts.trend.insurance_only.some((v) => v);
   const hasCategories = data.charts.categories.values.some((v) => v);
   const hasDoctors = data.charts.top_doctors.labels.length > 0;
+  const financialChart = data.charts.financial || { labels: [], paid: [], lost: [] };
+  const hasFinancial = financialChart.lost.some((v) => v) || financialChart.paid.some((v) => v);
 
   body.innerHTML = `
     ${ctx.state.mustChangePassword ? ui.alertBox(
@@ -100,6 +102,36 @@ async function render(root, ctx) {
         iconName: 'folder',
         href: '#/runs',
       })}
+      ${kpiCard({
+        label: 'سهم سازمان در معرض زیان',
+        value: money(k.lost_amount_year || 0),
+        suffix: 'ریال',
+        foot: `<span>این ماه: ${money(k.lost_amount_month || 0)} ریال</span>`,
+        iconName: 'coins',
+        gradient: true,
+        href: '#/reports/financial_loss',
+      })}
+      ${kpiCard({
+        label: 'نرخ بازیافت سهم سازمان',
+        value: pct(k.recovery_rate_year || 0),
+        foot: `<span>بازیافت‌شده سال: ${money(k.paid_amount_year || 0)} ریال</span>`,
+        iconName: 'trend',
+        href: '#/reports/financial_monthly',
+      })}
+    </div>
+
+    <div class="card mb-16">
+      <div class="card-head">
+        <div><h3>روند مالی مغایرت‌ها</h3>
+          <div class="sub">سهم سازمان در معرض زیان در برابر مبلغ بازیافت‌شده — سال ${fa(selectedYear)}</div></div>
+        <div class="spacer"></div>
+        <a class="btn btn-sm btn-ghost" href="#/reports/financial_monthly">${icon('coins', 14)} گزارش مالی کامل</a>
+      </div>
+      <div class="card-body">
+        <div class="chart-box sm" data-chart="financial">
+          ${hasFinancial ? '' : ui.emptyState('برای این سال مبلغ سهم سازمانی ثبت نشده است.', 'coins')}
+        </div>
+      </div>
     </div>
 
     <div class="grid grid-side mb-16">
@@ -230,6 +262,16 @@ async function render(root, ctx) {
       kind: 'doughnut',
       labels: data.charts.categories.labels,
       series: [{ label: 'تعداد', data: data.charts.categories.values, centerLabel: 'مغایرت' }],
+    });
+  }
+  if (hasFinancial) {
+    drawChartIn(body.querySelector('[data-chart="financial"]'), {
+      kind: 'line',
+      labels: financialChart.labels,
+      series: [
+        { key: 'paid', label: 'بازیافت‌شده', color: '#10b981', data: financialChart.paid },
+        { key: 'lost', label: 'در معرض زیان', color: '#ef4444', data: financialChart.lost },
+      ],
     });
   }
   if (hasDoctors) {

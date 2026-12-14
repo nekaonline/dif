@@ -1,14 +1,18 @@
 /* مغایرت‌گیری جدید: انتخاب پزشک و دوره، بارگذاری فایل‌ها، پیش‌نمایش و ثبت */
 import { api } from '../api.js';
-import ui, { icon, esc, fa, faYear, pct, bytes, toast } from '../ui.js';
+import ui, { icon, esc, fa, faYear, money, pct, bytes, toast } from '../ui.js';
 
 const FIELD_LABELS = {
   patient_name: 'نام و نام خانوادگی بیمار',
   national_code: 'کد ملی بیمار',
   date: 'تاریخ',
   doctor_name: 'نام پزشک',
-  service: 'خدمت',
-  prescription_type: 'نوع نسخه',
+  service: 'نوع خدمت',
+  prescription_type: 'نوع نسخه / نوع خدمت',
+  tariff_amount: 'مبلغ تعرفه',
+  patient_share: 'سهم بیمار',
+  organization_share: 'سهم سازمان',
+  tracking_code: 'کد رهگیری',
 };
 
 const MATCH_MODES = [
@@ -83,17 +87,7 @@ async function render(root, ctx) {
     root.querySelector('#wizard-body').innerHTML = ui.alertBox(esc(error.message), 'danger');
     return;
   }
-  if (!state.doctors.length) {
-    root.querySelector('#wizard-body').innerHTML = `
-      <div class="card"><div class="card-body center" style="padding:50px 20px">
-        <div style="font-size:36px;opacity:.25">${icon('stethoscope', 44)}</div>
-        <h3 class="mt-10">هیچ پزشک فعالی ثبت نشده است</h3>
-        <p class="muted mt-6">برای انجام مغایرت‌گیری ابتدا پزشکان را ثبت کنید.</p>
-        ${ctx.can('doctors.manage') ? `<a class="btn btn-primary mt-16" href="#/doctors">${icon('plus', 16)} افزودن پزشک</a>` : ''}
-      </div></div>`;
-    return;
-  }
-  state.doctorId = state.doctors[0].id;
+  state.doctorId = 'all';
   renderStep();
 }
 
@@ -452,6 +446,20 @@ function summaryPills(summary) {
     </div>`;
 }
 
+function financialPills(summary) {
+  const his = Number(summary.his_amount_total || 0);
+  const paid = Number(summary.paid_amount || 0);
+  const lost = Number(summary.lost_amount || 0);
+  if (!his && !lost) return '';
+  return `
+    <div class="stat-row mt-10">
+      <span class="stat-pill">${icon('coins', 14)} سهم سازمان HIS <b>${money(his)}</b> ریال</span>
+      <span class="stat-pill green">${icon('check', 14)} بازیافت‌شده <b>${money(paid)}</b> ریال</span>
+      <span class="stat-pill red">${icon('alert', 14)} در معرض زیان <b>${money(lost)}</b> ریال</span>
+      <span class="stat-pill amber">${icon('trend', 14)} نرخ بازیافت <b>${pct(summary.recovery_rate || 0)}</b></span>
+    </div>`;
+}
+
 function filePreviewCard(kind, payload) {
   const isHis = kind === 'his';
   const title = isHis ? 'فایل HIS' : 'فایل بیمه';
@@ -472,8 +480,9 @@ function filePreviewCard(kind, payload) {
     return options.join('');
   };
 
-  const mappingRows = (isHis ? ['patient_name', 'national_code', 'date', 'doctor_name', 'service'] :
-    ['national_code', 'patient_name', 'prescription_type', 'date'])
+  const mappingRows = (isHis
+    ? ['patient_name', 'national_code', 'date', 'doctor_name', 'service', 'tariff_amount', 'patient_share', 'organization_share']
+    : ['national_code', 'patient_name', 'prescription_type', 'date', 'doctor_name', 'tracking_code'])
     .map((field) => {
       const item = mapping[field];
       return `<tr>
@@ -487,8 +496,9 @@ function filePreviewCard(kind, payload) {
     }).join('');
 
   const previewRows = payload.preview || [];
-  const previewHead = (isHis ? ['patient_name', 'national_code', 'date', 'doctor_name', 'service'] :
-    ['national_code', 'patient_name', 'prescription_type', 'date']);
+  const previewHead = (isHis
+    ? ['patient_name', 'national_code', 'date', 'doctor_name', 'service', 'tariff_amount', 'patient_share', 'organization_share']
+    : ['national_code', 'patient_name', 'prescription_type', 'date', 'doctor_name', 'tracking_code']);
 
   const categoryChips = (payload.categories || []).map((item) =>
     `<span class="badge gray">${esc(item.label)}: ${fa(item.count)}</span>`).join(' ');
@@ -527,8 +537,9 @@ function filePreviewCard(kind, payload) {
             <div>اگر ستون اشتباهی تشخیص داده شده، آن را اصلاح کنید و «تحلیل مجدد» را بزنید. ردیف عنوان از ۱ شماره‌گذاری می‌شود (۰ = فایل بدون عنوان).</div>
           </div>
           <div class="form-row">
-            ${(isHis ? ['patient_name', 'national_code', 'date', 'doctor_name', 'service'] :
-               ['national_code', 'patient_name', 'prescription_type', 'date'])
+            ${(isHis
+              ? ['patient_name', 'national_code', 'date', 'doctor_name', 'service', 'tariff_amount', 'patient_share', 'organization_share']
+              : ['national_code', 'patient_name', 'prescription_type', 'date', 'doctor_name', 'tracking_code'])
               .map((field) => `<div class="field">
                 <label>${esc(FIELD_LABELS[field])}</label>
                 <select class="select" data-map-select="${kind}:${field}">${columnOptions(mapping[field]?.column)}</select>
@@ -591,6 +602,7 @@ function renderPreview() {
       </div>
       <div class="card-body">
         ${summaryPills(summary)}
+        ${financialPills(summary)}
         ${(preview.warnings || []).length ? `<div class="mt-16">
           ${preview.warnings.map((warning) => ui.alertBox(esc(warning), 'warn')).join('')}
         </div>` : ''}
@@ -747,6 +759,7 @@ async function reanalyze(body) {
 /* ------------------------------------------------- split preview (multi doctor) */
 function splitPills(summary) {
   return `${summaryPills(summary)}
+    ${financialPills(summary)}
     <div class="stat-row mt-10">
       <span class="stat-pill blue">${icon('stethoscope', 14)} پزشکان فایل <b>${fa(summary.doctors || 0)}</b></span>
       <span class="stat-pill amber">${icon('plus', 14)} پزشک جدید <b>${fa(summary.new_doctors || 0)}</b></span>
@@ -816,6 +829,7 @@ function splitDoctorRows(doctors) {
       <td class="num ${(stats.his_only || 0) ? 'text-red' : ''}">${fa(stats.his_only || 0)}</td>
       <td class="num ${(stats.insurance_only || 0) ? 'text-red' : ''}">${fa(stats.insurance_only || 0)}</td>
       <td class="num"><span class="badge ${(stats.mismatch_total || 0) ? 'red' : 'green'}">${fa(stats.mismatch_total || 0)}</span></td>
+      <td class="num">${money(stats.financial?.lost_organization_share || 0)}</td>
     </tr>`;
   }).join('');
 }
@@ -879,9 +893,10 @@ function renderSplitPreview() {
             <thead><tr>
               <th>پزشک</th><th>وضعیت</th><th class="num">HIS</th><th class="num">بیمه</th>
               <th class="num">مطابق</th><th class="num">فقط HIS</th><th class="num">فقط بیمه</th><th class="num">مغایرت</th>
+              <th class="num">زیان سهم سازمان (ریال)</th>
             </tr></thead>
             <tbody>${doctors.length ? splitDoctorRows(doctors)
-              : `<tr><td colspan="8" class="table-empty">پزشکی در فایل HIS پیدا نشد</td></tr>`}</tbody>
+              : `<tr><td colspan="9" class="table-empty">پزشکی در فایل HIS پیدا نشد</td></tr>`}</tbody>
           </table>
         </div>
         <div class="grid grid-2 mt-16">
@@ -1016,6 +1031,7 @@ function renderResult() {
       </div>
       <div class="card-body">
         ${summaryPills(summary)}
+        ${financialPills(summary)}
         ${(result.warnings || []).length ? `<div class="mt-16">
           ${result.warnings.map((warning) => ui.alertBox(esc(warning), 'warn')).join('')}
         </div>` : ''}
@@ -1074,6 +1090,7 @@ function renderSplitResult() {
       </div>
       <div class="card-body">
         ${summaryPills(summary)}
+        ${financialPills(summary)}
         ${(result.warnings || []).length ? `<div class="mt-16">
           ${result.warnings.map((warning) => ui.alertBox(esc(warning), 'warn')).join('')}
         </div>` : ''}

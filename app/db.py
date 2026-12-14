@@ -132,8 +132,36 @@ DEMO_DOCTORS = [
 ]
 
 
+MIGRATION_COLUMNS = {
+    "run_records": {
+        "tariff_amount": "REAL DEFAULT 0",
+        "patient_share": "REAL DEFAULT 0",
+        "organization_share": "REAL DEFAULT 0",
+        "tracking_code": "VARCHAR(64) DEFAULT ''",
+    },
+    "discrepancies": {
+        "tariff_amount": "REAL DEFAULT 0",
+        "patient_share": "REAL DEFAULT 0",
+        "organization_share": "REAL DEFAULT 0",
+        "tracking_code": "VARCHAR(64) DEFAULT ''",
+        "insurance_tracking_code": "VARCHAR(64) DEFAULT ''",
+    },
+}
+
+
+def migrate_schema() -> None:
+    """افزودن ستون‌های جدید به دیتابیس‌های موجود بدون نیاز به ابزار مهاجرت."""
+    with engine.begin() as connection:
+        for table, columns in MIGRATION_COLUMNS.items():
+            existing = {row[1] for row in connection.exec_driver_sql(f"PRAGMA table_info({table})")}
+            for name, ddl in columns.items():
+                if name not in existing:
+                    connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+
+
 def init_db(seed_demo: bool = True) -> None:
     Base.metadata.create_all(engine)
+    migrate_schema()
     with SessionLocal() as session:
         _seed_settings(session)
         _seed_admin(session)

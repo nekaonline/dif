@@ -21,16 +21,26 @@ from .normalize import (
     to_number,
 )
 
-HIS_FIELDS = ["patient_name", "date", "national_code", "doctor_name", "service"]
-INSURANCE_FIELDS = ["national_code", "patient_name", "prescription_type", "date"]
+HIS_FIELDS = [
+    "patient_name", "date", "national_code", "doctor_name", "service",
+    "tariff_amount", "patient_share", "organization_share",
+]
+INSURANCE_FIELDS = [
+    "national_code", "patient_name", "prescription_type", "date",
+    "doctor_name", "tracking_code",
+]
 
 FIELD_LABELS = {
     "patient_name": "نام و نام خانوادگی بیمار",
     "date": "تاریخ",
     "national_code": "کد ملی بیمار",
     "doctor_name": "نام پزشک",
-    "service": "خدمت",
-    "prescription_type": "نوع نسخه",
+    "service": "نوع خدمت",
+    "prescription_type": "نوع نسخه / نوع خدمت",
+    "tariff_amount": "مبلغ تعرفه",
+    "patient_share": "مبلغ سهم بیمار",
+    "organization_share": "مبلغ سهم سازمان",
+    "tracking_code": "کد رهگیری",
 }
 
 SYNONYMS: dict[str, list[str]] = {
@@ -64,7 +74,26 @@ SYNONYMS: dict[str, list[str]] = {
     "prescription_type": [
         "نوع نسخه", "نوع خدمت", "نوع", "نوع ویزیت", "نوع دارو", "نوع مدرک",
         "نوع بیمه", "نوع نسخه/خدمت", "نوع ارائه خدمت", "نوع سند", "نوع پرونده",
-        "type", "prescription type", "document type", "نوع پذیرش",
+        "type", "prescription type", "document type", "نوع پذیرش", "شرح خدمت",
+    ],
+    "tariff_amount": [
+        "مبلغ تعرفه", "تعرفه", "مبلغ تعرفه خدمت", "تعرفه خدمت", "مبلغ کل",
+        "مبلغ صورت‌حساب", "مبلغ صورتحساب", "مبلغ ویزیت", "مبلغ خدمت", "مبلغ",
+        "هزینه", "هزینه خدمت", "tariff", "amount", "total amount", "price",
+    ],
+    "patient_share": [
+        "سهم بیمار", "مبلغ سهم بیمار", "سهم پرداختی بیمار", "پرداختی بیمار",
+        "سهم مردم", "سهم بیمار (ریال)", "patient share", "patient amount",
+    ],
+    "organization_share": [
+        "سهم سازمان", "مبلغ سهم سازمان", "سهم بیمه", "سهم سازمان بیمه",
+        "سهم بیمه‌گر", "سهم بیمه گر", "سهم پرداختی سازمان", "سهم سازمان (ریال)",
+        "organization share", "insurance share", "org share",
+    ],
+    "tracking_code": [
+        "کد رهگیری", "شماره رهگیری", "کد پیگیری", "شماره پیگیری",
+        "کد رهگیری نسخه", "شماره نسخه", "کد نسخه", "tracking code", "tracking",
+        "referral code", "کد رهگیری بیمه",
     ],
 }
 
@@ -257,6 +286,24 @@ def _content_scores(kind: str, rows: list[list], cols: int, doctors: list[str],
             if score and unique_ratio < 0.25:
                 score *= 0.7  # ستون خدمت معمولاً تنوع بالایی دارد
             scores["service"][col] = score
+
+        if "tariff_amount" in all_fields or "patient_share" in all_fields or "organization_share" in all_fields:
+            numbers = [to_number(v) for v in values]
+            numeric_ratio_money = sum(1 for n in numbers if n is not None) / count
+            if numeric_ratio_money >= 0.75 and code_ratio < 0.35 and date_ratio < 0.3:
+                positive_ratio = sum(1 for n in numbers if n is not None and n >= 1000) / count
+                score = 58.0 if positive_ratio >= 0.5 else 44.0
+                for field in ("tariff_amount", "patient_share", "organization_share"):
+                    if field in all_fields:
+                        scores[field][col] = score
+
+        if "tracking_code" in all_fields:
+            distinct_ratio = unique_ratio
+            alnum_ratio = sum(
+                1 for t in non_empty if re.fullmatch(r"[0-9A-Za-z\-\/]{4,}", t)
+            ) / max(1, len(non_empty))
+            if distinct_ratio >= 0.6 and alnum_ratio >= 0.5 and code_ratio < 0.35:
+                scores["tracking_code"][col] = 48.0
 
         if "prescription_type" in all_fields:
             score = 0.0

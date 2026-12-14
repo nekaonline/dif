@@ -30,7 +30,7 @@ function render(host, ctx) {
           <div class="login-feature"><span class="tick">${icon('check', 12)}</span>
             تفکیک هوشمند ویزیت، دارو، پاراکلینیک و خدمات پزشکی</div>
           <div class="login-feature"><span class="tick">${icon('check', 12)}</span>
-            خروجی اکسل حرفه‌ای، ده گزارش تحلیلی و داشبورد مدیریتی</div>
+            خروجی اکسل حرفه‌ای، سیزده گزارش تحلیلی و داشبورد مدیریتی</div>
           <div class="login-feature"><span class="tick">${icon('check', 12)}</span>
             مدیریت پزشکان، کاربران، سطوح دسترسی و پشتیبان‌گیری خودکار</div>
         </div>

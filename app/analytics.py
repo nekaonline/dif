@@ -1,4 +1,4 @@
-"""ده گزارش تحلیلی و داده‌های داشبورد."""
+"""سیزده گزارش تحلیلی (شامل گزارش‌های مالی) و داده‌های داشبورد."""
 from __future__ import annotations
 
 import json
@@ -513,6 +513,161 @@ def report_monthly_performance(session: Session, year: int, month=None, doctor_i
     )
 
 
+def report_financial_loss(session: Session, year: int, month=None, doctor_id=None) -> dict:
+    """زیان مالی به تفکیک پزشک بر اساس سهم سازمان ردیف‌های بدون پوشش بیمه."""
+    runs = _fetch_runs(session, year, month, doctor_id)
+    per_doctor: dict[int, dict] = {}
+    for run in runs:
+        stats = _run_stats(run)
+        financial = stats.get("financial") or {}
+        entry = per_doctor.setdefault(
+            run.doctor_id or 0,
+            {"label": run.doctor_name or "نامشخص", "runs": 0, "his_amount": 0.0, "paid": 0.0,
+             "lost": 0.0, "his_only_count": 0, "duplicate_count": 0, "service_count": 0},
+        )
+        entry["runs"] += 1
+        entry["his_amount"] += financial.get("his_organization_share_total", 0) or 0
+        entry["paid"] += financial.get("matched_organization_share", 0) or 0
+        entry["lost"] += financial.get("lost_organization_share", 0) or 0
+        entry["his_only_count"] += stats.get("his_only", 0)
+        entry["duplicate_count"] += stats.get("duplicate", 0)
+        entry["service_count"] += stats.get("service_only", 0)
+
+    data = sorted(per_doctor.values(), key=lambda e: e["lost"], reverse=True)
+    for entry in data:
+        entry["recovery_rate"] = _pct(entry["paid"], entry["his_amount"])
+        entry["lost"] = round(entry["lost"], 2)
+        entry["paid"] = round(entry["paid"], 2)
+        entry["his_amount"] = round(entry["his_amount"], 2)
+    total_lost = sum(e["lost"] for e in data)
+    total_his = sum(e["his_amount"] for e in data)
+    total_paid = sum(e["paid"] for e in data)
+    return _report(
+        "financial_loss",
+        "زیان مالی به تفکیک پزشک",
+        "سهم سازمانِ ردیف‌هایی که در بیمه ثبت نشده‌اند (یا تکراری/بدون پوشش‌اند) به‌عنوان مبلغ در معرض زیان بیمارستان.",
+        "bar",
+        [
+            _col("label", "پزشک", width=28),
+            _col("runs", "پرونده", "number", 10, "center"),
+            _col("his_amount", "سهم سازمان HIS (ریال)", "money", 20, "center"),
+            _col("paid", "بازیافت‌شده (ریال)", "money", 18, "center"),
+            _col("lost", "در معرض زیان (ریال)", "money", 20, "center"),
+            _col("recovery_rate", "نرخ بازیافت", "percent", 14, "center"),
+            _col("his_only_count", "فقط HIS", "number", 12, "center"),
+            _col("duplicate_count", "تکراری", "number", 12, "center"),
+        ],
+        data,
+        series=[
+            {"key": "paid", "label": "بازیافت‌شده", "color": "#10b981"},
+            {"key": "lost", "label": "در معرض زیان", "color": "#ef4444"},
+        ],
+        summary=f"مجموع سهم سازمان: {round(total_his):,} ریال | بازیافت: {round(total_paid):,} | زیان: {round(total_lost):,}",
+        totals={"lost": round(total_lost, 2), "paid": round(total_paid, 2), "his_amount": round(total_his, 2)},
+    )
+
+
+def report_financial_monthly(session: Session, year: int, month=None, doctor_id=None) -> dict:
+    """روند ماهانه سهم سازمان، مبلغ بازیافت‌شده و مبلغ در معرض زیان."""
+    runs = _fetch_runs(session, year, month, doctor_id)
+    buckets = {
+        m: {"label": MONTH_LABELS[m - 1], "month": m, "his_amount": 0.0, "paid": 0.0,
+            "lost": 0.0, "recovery_rate": 0.0}
+        for m in range(1, 13)
+    }
+    for run in runs:
+        bucket = buckets.get(run.month)
+        if not bucket:
+            continue
+        financial = _run_stats(run).get("financial") or {}
+        bucket["his_amount"] += financial.get("his_organization_share_total", 0) or 0
+        bucket["paid"] += financial.get("matched_organization_share", 0) or 0
+        bucket["lost"] += financial.get("lost_organization_share", 0) or 0
+    for bucket in buckets.values():
+        bucket["recovery_rate"] = _pct(bucket["paid"], bucket["his_amount"])
+        for key in ("his_amount", "paid", "lost"):
+            bucket[key] = round(bucket[key], 2)
+    data = [buckets[m] for m in range(1, 13)]
+    if month:
+        data = [buckets[month]]
+    return _report(
+        "financial_monthly",
+        "روند مالی ماهانه",
+        "تغییرات ماه‌به‌ماه سهم سازمان، مبلغ بازیافت‌شده و مبلغ در معرض زیان در سال انتخابی.",
+        "line",
+        [
+            _col("label", "ماه", width=14),
+            _col("his_amount", "سهم سازمان HIS", "money", 20, "center"),
+            _col("paid", "بازیافت‌شده", "money", 18, "center"),
+            _col("lost", "در معرض زیان", "money", 20, "center"),
+            _col("recovery_rate", "نرخ بازیافت", "percent", 14, "center"),
+        ],
+        data,
+        series=[
+            {"key": "paid", "label": "بازیافت‌شده", "color": "#10b981"},
+            {"key": "lost", "label": "در معرض زیان", "color": "#ef4444"},
+        ],
+        summary=f"مجموع زیان سال: {round(sum(b['lost'] for b in data)):,} ریال",
+        totals={"lost": round(sum(b["lost"] for b in data), 2)},
+    )
+
+
+def report_financial_details(session: Session, year: int, month=None, doctor_id=None) -> dict:
+    """ریز حسابرسی مالی: همه مغایرت‌ها با مبالغ تعرفه، سهم بیمار و سهم سازمان."""
+    rows = _fetch(session, year, month, doctor_id)
+    type_labels = {
+        "his_only": "HIS بدون بیمه (در معرض زیان)",
+        "insurance_only": "بیمه بدون HIS",
+        "duplicate": "تکراری",
+        "service_only": "خدمت بدون پوشش بیمه",
+    }
+    items = []
+    for disc, _run in rows:
+        if disc.type not in type_labels:
+            continue
+        if disc.type == "duplicate" and disc.side != "HIS":
+            continue
+        items.append(
+            {
+                "doctor": disc.doctor_name or "نامشخص",
+                "patient": disc.patient_name,
+                "national_code": disc.national_code,
+                "jalali_date": disc.jalali_date,
+                "case": type_labels[disc.type],
+                "service": disc.his_service or disc.insurance_type,
+                "organization_share": float(disc.organization_share or 0),
+                "patient_share": float(disc.patient_share or 0),
+                "tariff_amount": float(disc.tariff_amount or 0),
+                "tracking_code": disc.insurance_tracking_code or disc.tracking_code or "",
+            }
+        )
+    items.sort(key=lambda item: (-item["organization_share"], item["jalali_date"]))
+    items = items[:500]
+    lost = sum(item["organization_share"] for item in items if item["case"] != "بیمه بدون HIS")
+    return _report(
+        "financial_details",
+        "ریز حسابرسی مالی مغایرت‌ها",
+        "فهرست مغایرت‌های دارای اثر مالی با مبلغ تعرفه، سهم بیمار، سهم سازمان و کد رهگیری بیمه.",
+        "bar",
+        [
+            _col("doctor", "پزشک", width=24),
+            _col("patient", "بیمار", width=24),
+            _col("national_code", "کد ملی", width=14),
+            _col("jalali_date", "تاریخ", width=12, align="center"),
+            _col("case", "نوع مغایرت", width=24),
+            _col("service", "خدمت", width=26),
+            _col("tariff_amount", "تعرفه", "money", 16, "center"),
+            _col("patient_share", "سهم بیمار", "money", 16, "center"),
+            _col("organization_share", "سهم سازمان", "money", 18, "center"),
+            _col("tracking_code", "کد رهگیری بیمه", width=18, align="center"),
+        ],
+        items,
+        summary=f"{len(items)} ردیف مالی | جمع سهم سازمان: {round(lost):,} ریال",
+        totals={"rows": len(items), "lost": round(lost, 2)},
+        label_key="doctor",
+    )
+
+
 REPORT_META = {
     "top_doctors": {"group": "پزشکان", "icon": "stethoscope"},
     "monthly_trend": {"group": "روند زمانی", "icon": "trend"},
@@ -524,6 +679,9 @@ REPORT_META = {
     "his_vs_insurance": {"group": "نوع خدمت", "icon": "compare"},
     "weekday": {"group": "روند زمانی", "icon": "calendar"},
     "monthly_performance": {"group": "روند زمانی", "icon": "chart"},
+    "financial_loss": {"group": "مالی", "icon": "coins"},
+    "financial_monthly": {"group": "مالی", "icon": "trend"},
+    "financial_details": {"group": "مالی", "icon": "list"},
 }
 
 REPORTS = [
@@ -537,6 +695,9 @@ REPORTS = [
     ("his_vs_insurance", report_his_vs_insurance),
     ("weekday", report_weekday),
     ("monthly_performance", report_monthly_performance),
+    ("financial_loss", report_financial_loss),
+    ("financial_monthly", report_financial_monthly),
+    ("financial_details", report_financial_details),
 ]
 
 REPORT_INDEX = {key: fn for key, fn in REPORTS}
@@ -582,6 +743,9 @@ REPORT_TITLES = {
     "his_vs_insurance": "مقایسه حجم خدمات HIS و بیمه",
     "weekday": "توزیع مغایرت در روزهای هفته",
     "monthly_performance": "کارنامه ماهانه مغایرت‌گیری",
+    "financial_loss": "زیان مالی به تفکیک پزشک",
+    "financial_monthly": "روند مالی ماهانه",
+    "financial_details": "ریز حسابرسی مالی مغایرت‌ها",
 }
 
 REPORT_DESCRIPTIONS = {
@@ -595,6 +759,9 @@ REPORT_DESCRIPTIONS = {
     "his_vs_insurance": "مقایسه حجم ثبت خدمات در HIS و بیمه.",
     "weekday": "توزیع مغایرت‌ها در روزهای هفته.",
     "monthly_performance": "کارنامه عملکرد ماهانه مغایرت‌گیری.",
+    "financial_loss": "رتبه‌بندی پزشکان بر اساس مبلغ سهم سازمانِ بدون پوشش بیمه.",
+    "financial_monthly": "روند ماهانه مبلغ بازیافت‌شده و مبلغ در معرض زیان.",
+    "financial_details": "ریز مغایرت‌های دارای اثر مالی همراه سهم سازمان و کد رهگیری.",
 }
 
 
@@ -624,6 +791,9 @@ def dashboard_data(session: Session, year: int | None = None) -> dict:
             "his_only": sum(s.get("his_only", 0) for s in stats_list),
             "insurance_only": sum(s.get("insurance_only", 0) for s in stats_list),
             "duplicate": sum(s.get("duplicate", 0) for s in stats_list),
+            "his_amount": sum(s.get("his_amount_total", 0) or 0 for s in stats_list),
+            "paid_amount": sum(s.get("paid_amount", 0) or 0 for s in stats_list),
+            "lost_amount": sum(s.get("lost_amount", 0) or 0 for s in stats_list),
         }
 
     year_stats = combine(runs_year)
@@ -632,6 +802,8 @@ def dashboard_data(session: Session, year: int | None = None) -> dict:
     month_stats["mismatch"] = month_stats["his_only"] + month_stats["insurance_only"]
     month_stats["match_rate"] = _pct(month_stats["matched"], month_stats["matched"] + month_stats["mismatch"])
     year_stats["match_rate"] = _pct(year_stats["matched"], year_stats["matched"] + year_stats["mismatch"])
+    for bucket in (year_stats, month_stats):
+        bucket["recovery_rate"] = _pct(bucket["paid_amount"], bucket["his_amount"])
 
     status_rows = session.execute(
         select(Discrepancy.status, func.count())
@@ -659,6 +831,7 @@ def dashboard_data(session: Session, year: int | None = None) -> dict:
     trend = report_monthly_trend(session, year)
     top_doctors = report_top_doctors(session, year)
     categories = report_category_split(session, year)
+    financial_trend = report_financial_monthly(session, year)
 
     return {
         "year": year,
@@ -675,6 +848,12 @@ def dashboard_data(session: Session, year: int | None = None) -> dict:
             "duplicates_year": year_stats["duplicate"],
             "his_rows_year": year_stats["his_rows"],
             "insurance_rows_year": year_stats["insurance_rows"],
+            "lost_amount_month": round(month_stats["lost_amount"], 2),
+            "lost_amount_year": round(year_stats["lost_amount"], 2),
+            "paid_amount_year": round(year_stats["paid_amount"], 2),
+            "his_amount_year": round(year_stats["his_amount"], 2),
+            "recovery_rate_year": year_stats["recovery_rate"],
+            "recovery_rate_month": month_stats["recovery_rate"],
             "pending_review": pending,
             "reviewed": status_counts.get("reviewed", 0),
             "resolved": status_counts.get("resolved", 0),
@@ -700,6 +879,11 @@ def dashboard_data(session: Session, year: int | None = None) -> dict:
             "categories": {
                 "labels": [row["label"] for row in categories["rows"]],
                 "values": [row["total"] for row in categories["rows"]],
+            },
+            "financial": {
+                "labels": [row["label"] for row in financial_trend["rows"]],
+                "paid": [row["paid"] for row in financial_trend["rows"]],
+                "lost": [row["lost"] for row in financial_trend["rows"]],
             },
         },
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),

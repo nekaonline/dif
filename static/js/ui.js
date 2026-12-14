@@ -63,6 +63,7 @@ export function icon(name, size = 18, cls = '') {
 const NUMBER_FORMAT = new Intl.NumberFormat('fa-IR');
 const YEAR_FORMAT = new Intl.NumberFormat('fa-IR', { useGrouping: false });
 const PERCENT_FORMAT = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 });
+const MONEY_FORMAT = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 });
 
 export function esc(value) {
   if (value === null || value === undefined) return '';
@@ -82,6 +83,12 @@ export function fa(value) {
 }
 
 /** سال و شماره‌های چهاررقمی نباید جداکننده هزارگان بگیرند (۱۴۰۴ نه ۱٬۴۰۴) */
+export function money(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '۰';
+  return MONEY_FORMAT.format(Math.round(number));
+}
+
 export function faYear(value) {
   if (value === null || value === undefined || value === '') return '';
   const number = Number(value);

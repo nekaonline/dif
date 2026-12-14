@@ -124,7 +124,7 @@ def test_full_api_flow():
         assert "خلاصه" in workbook.sheetnames
         assert "HIS بدون بیمه" in workbook.sheetnames
 
-        # چهار فایل مستقل
+        # خروجی‌های مستقل
         for part, sheet_name in [
             ("his_only", "HIS بدون بیمه"),
             ("insurance_only", "بیمه بدون HIS"),

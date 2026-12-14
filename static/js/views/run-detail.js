@@ -1,6 +1,6 @@
 /* جزئیات یک پرونده مغایرت */
 import { api, query } from '../api.js';
-import ui, { icon, esc, fa, pct, toast, debounce, statusBadge, typeBadge, categoryBadge } from '../ui.js';
+import ui, { icon, esc, fa, money, pct, toast, debounce, statusBadge, typeBadge, categoryBadge } from '../ui.js';
 
 const TABS = [
   { key: 'mismatch', label: 'همه مغایرت‌ها', countKey: 'mismatch' },
@@ -18,8 +18,12 @@ const FIELD_LABELS = {
   national_code: 'کد ملی',
   date: 'تاریخ',
   doctor_name: 'نام پزشک',
-  service: 'خدمت',
-  prescription_type: 'نوع نسخه',
+  service: 'نوع خدمت',
+  prescription_type: 'نوع نسخه / نوع خدمت',
+  tariff_amount: 'مبلغ تعرفه',
+  patient_share: 'سهم بیمار',
+  organization_share: 'سهم سازمان',
+  tracking_code: 'کد رهگیری',
 };
 
 async function render(root, ctx) {
@@ -47,6 +51,10 @@ async function render(root, ctx) {
     service_only: run.type_counts?.service_only?.count || 0,
   };
   const warnings = run.warnings || [];
+  const financial = stats.financial || {};
+  const lostAmount = financial.lost_organization_share || 0;
+  const paidAmount = financial.matched_organization_share || 0;
+  const hisAmount = financial.his_organization_share_total || 0;
   const hospital = ctx.settings?.general?.hospital_name || ctx.meta.hospital_name || '';
 
   root.innerHTML = `
@@ -70,7 +78,7 @@ async function render(root, ctx) {
       <div class="actions no-print">
         <a class="btn btn-sm" href="#/runs">${icon('arrowRight', 15)} بازگشت</a>
         ${ctx.can('reports.export') ? `<button class="btn btn-sm btn-primary" data-export>${icon('download', 15)} خروجی کامل</button>` : ''}
-        ${ctx.can('reports.export') ? `<button class="btn btn-sm" data-export-parts>${icon('layers', 15)} چهار فایل جداگانه</button>` : ''}
+        ${ctx.can('reports.export') ? `<button class="btn btn-sm" data-export-parts>${icon('layers', 15)} خروجی‌های جداگانه</button>` : ''}
         <button class="btn btn-sm" data-print>${icon('print', 15)} چاپ</button>
         ${ctx.can('recon.delete') ? `<button class="btn btn-sm" data-delete>${icon('trash', 15)}</button>` : ''}
       </div>
@@ -85,7 +93,15 @@ async function render(root, ctx) {
       ${statCard('خدمات HIS', counts.service_only, 'activity', 'blue')}
       ${statCard('ردیف HIS / بیمه', `${fa(stats.his_rows || 0)} / ${fa(stats.insurance_rows || 0)}`, 'database', '')}
       ${statCard('در انتظار بررسی', (run.status_counts?.open || 0), 'clipboard', 'red')}
+      ${statCard('سهم سازمان HIS', `${money(hisAmount)} ریال`, 'coins', 'blue')}
+      ${statCard('بازیافت‌شده', `${money(paidAmount)} ریال`, 'checkCircle', 'green')}
+      ${statCard('در معرض زیان', `${money(lostAmount)} ریال`, 'alert', 'red')}
+      ${statCard('نرخ بازیافت', pct(financial.recovery_rate || 0), 'trend', 'amber')}
     </div>
+
+    ${(financial.insurance_tracking_missing || 0) ? `<div class="mt-16 no-print">
+      ${ui.alertBox(`${fa(financial.insurance_tracking_missing)} ردیف بیمه بدون کد رهگیری است؛ برای حسابرسی مالی، کد رهگیری را در فایل بیمه بررسی کنید.`, 'warn')}
+    </div>` : ''}
 
     ${warnings.length ? `<div class="mt-16 no-print">
       ${warnings.map((warning) => ui.alertBox(esc(warning), 'warn')).join('')}
@@ -124,6 +140,11 @@ async function render(root, ctx) {
     if (counts.service_only) {
       parts.push({ key: 'service_only', label: 'خدمات پزشکی HIS', count: counts.service_only, hint: 'خدماتی که از مغایرت ویزیت جدا شده‌اند' });
     }
+    const financialCount = counts.his_only + counts.insurance_only + counts.duplicate + counts.service_only;
+    parts.push({
+      key: 'financial', label: 'حسابرسی مالی', count: financialCount,
+      hint: `${money(lostAmount)} ریال سهم سازمان در معرض زیان`,
+    });
     const modal = ui.openModal({
       title: 'دانلود خروجی‌های جداگانه',
       body: `
@@ -271,7 +292,8 @@ async function render(root, ctx) {
       host.innerHTML = `
         <div class="table-wrap">
           <table class="data">
-            <thead><tr><th class="num">ردیف فایل</th><th>بیمار</th><th>کد ملی</th><th>تاریخ</th><th>دسته</th><th>خدمت / نوع نسخه</th><th>پزشک</th></tr></thead>
+            <thead><tr><th class="num">ردیف فایل</th><th>بیمار</th><th>کد ملی</th><th>تاریخ</th><th>دسته</th>
+              <th>خدمت / نوع نسخه</th><th>پزشک</th><th class="num">تعرفه</th><th class="num">سهم سازمان</th><th>کد رهگیری</th></tr></thead>
             <tbody>
               ${data.items.length ? data.items.map((item) => `
                 <tr>
@@ -282,7 +304,10 @@ async function render(root, ctx) {
                   <td>${categoryBadge(item.category, item.category_label)}</td>
                   <td>${esc(item.service_text || '—')}</td>
                   <td class="small">${esc(item.doctor_name || '—')}</td>
-                </tr>`).join('') : `<tr><td colspan="7" class="table-empty">داده‌ای وجود ندارد</td></tr>`}
+                  <td class="num">${money(item.tariff_amount || 0)}</td>
+                  <td class="num">${money(item.organization_share || 0)}</td>
+                  <td class="tiny mono">${esc(item.tracking_code || '—')}</td>
+                </tr>`).join('') : `<tr><td colspan="10" class="table-empty">داده‌ای وجود ندارد</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -355,7 +380,10 @@ async function render(root, ctx) {
             <tr>
               ${canEdit ? '<th style="width:34px"><input type="checkbox" data-select-all></th>' : ''}
               <th>بیمار</th><th>کد ملی</th><th>تاریخ</th><th>روز</th><th>دسته</th>
-              <th>خدمت HIS</th><th>نوع بیمه</th><th>نوع مغایرت</th><th>توضیح</th>
+              <th>خدمت HIS</th><th>نوع بیمه</th>
+              <th class="num">تعرفه</th><th class="num">سهم بیمار</th><th class="num">سهم سازمان</th>
+              <th>کد رهگیری بیمه</th>
+              <th>نوع مغایرت</th><th>توضیح</th>
               ${showStatus ? '<th>وضعیت</th>' : ''}
             </tr>
           </thead>
@@ -370,6 +398,10 @@ async function render(root, ctx) {
                 <td>${categoryBadge(item.category, item.category_label)}</td>
                 <td class="small">${esc(item.his_service || '—')}</td>
                 <td class="small">${esc(item.insurance_type || '—')}</td>
+                <td class="num">${money(item.tariff_amount || 0)}</td>
+                <td class="num">${money(item.patient_share || 0)}</td>
+                <td class="num"><span class="badge ${(item.organization_share || 0) && item.type !== 'matched' ? 'red' : 'gray'}">${money(item.organization_share || 0)}</span></td>
+                <td class="tiny mono">${esc(item.insurance_tracking_code || item.tracking_code || '—')}</td>
                 <td>${typeBadge(item.type)}</td>
                 <td class="tiny muted">${esc(item.detail || '')}</td>
                 ${showStatus ? `<td>

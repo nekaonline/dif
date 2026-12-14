@@ -4,6 +4,7 @@
 مثال:
     python tools/make_sample_files.py
     python tools/make_sample_files.py --year 1404 --month 9 --patients 80 --out samples
+    python tools/make_sample_files.py --doctor "دکتر رضایی"   # فقط برای آزمایش تک‌پزشک
 """
 from __future__ import annotations
 
@@ -40,6 +41,14 @@ INSURANCE_VISIT = ["ویزیت", "ویزیت پزشک", "ویزیت عمومی"]
 INSURANCE_DRUG = ["دارو", "نسخه دارویی"]
 INSURANCE_PARACLINIC = ["پاراکلینیک", "آزمایش", "تصویربرداری"]
 
+# (مبلغ تعرفه، سهم بیمار) به ریال برای هر دسته
+TARIFFS = {
+    "visit": (2_500_000, 500_000),
+    "drug": (600_000, 120_000),
+    "paraclinic": (900_000, 180_000),
+    "service": (400_000, 80_000),
+}
+
 
 def national_code(seed: int) -> str:
     """کد ملی ۱۰ رقمی با رقم کنترل معتبر."""
@@ -67,7 +76,7 @@ def main() -> None:
     parser.add_argument("--patients", type=int, default=60, help="تعداد بیماران")
     parser.add_argument("--out", default="samples", help="پوشه خروجی")
     parser.add_argument("--seed", type=int, default=7, help="بذر تصادفی برای تکرارپذیری")
-    parser.add_argument("--doctor", default=DOCTORS[0], help="پزشکی که فایل بیمه برای او ساخته می‌شود")
+    parser.add_argument("--doctor", default=None, help="اختیاری: فایل بیمه فقط برای همین پزشک ساخته شود")
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -103,11 +112,14 @@ def main() -> None:
             insurance_type = None
 
         date_text = f"{day:02d}/{args.month:02d}"
-        his_rows.append([patient["name"], date_text, patient["code"], doctor, service])
+        tariff, patient_share = TARIFFS[category]
+        his_rows.append([
+            doctor, patient["name"], patient["code"], date_text, service,
+            tariff, patient_share, tariff - patient_share,
+        ])
 
-        # فایل HIS همه پزشکان را دارد تا فیلتر «پزشک انتخابی» آزمایش شود،
-        # اما فایل بیمه فقط برای پزشک انتخاب‌شده است (خروجی بیمه به‌تفکیک پزشک).
-        if doctor != args.doctor:
+        # به‌صورت پیش‌فرض فایل بیمه همهٔ پزشکان را دارد تا «تفکیک خودکار» آزمایش شود.
+        if args.doctor and doctor != args.doctor:
             continue
 
         # ۱۲٪ ردیف‌ها فقط در HIS هستند (در بیمه ثبت نشده‌اند)
@@ -115,26 +127,38 @@ def main() -> None:
             continue
 
         full_date = f"{args.year}/{args.month:02d}/{day:02d}"
+        tracking = f"TRK-{len(insurance_rows) + 1:06d}"
         if insurance_type is None:
             # خدمات پزشکی در بیمه معادل نسخه ندارند؛ در برخی موارد به‌صورت «خدمات» ثبت می‌شوند
             if random.random() < 0.5:
-                insurance_rows.append([patient["code"], patient["name"], "خدمات", full_date])
+                insurance_rows.append([
+                    doctor, patient["name"], patient["code"], full_date, "خدمات", tracking,
+                ])
             continue
-        insurance_rows.append([patient["code"], patient["name"], insurance_type, full_date])
+        insurance_rows.append([
+            doctor, patient["name"], patient["code"], full_date, insurance_type, tracking,
+        ])
 
         # ۷٪ رکوردهای تکراری در هر دو سمت
         if random.random() < 0.07:
-            his_rows.append([patient["name"], date_text, patient["code"], doctor, service])
+            his_rows.append([
+                doctor, patient["name"], patient["code"], date_text, service,
+                tariff, patient_share, tariff - patient_share,
+            ])
         if random.random() < 0.05:
-            insurance_rows.append([patient["code"], patient["name"], insurance_type, full_date])
+            insurance_rows.append([
+                doctor, patient["name"], patient["code"], full_date, insurance_type,
+                f"{tracking}-D",
+            ])
 
     # چند ردیف فقط بیمه‌ای (در HIS نیستند)
     for _ in range(max(3, args.patients // 12)):
         patient = random.choice(patients)
         day = random.randint(1, days_in_month)
         insurance_rows.append([
-            patient["code"], patient["name"], random.choice(INSURANCE_VISIT),
-            f"{args.year}/{args.month:02d}/{day:02d}",
+            args.doctor or random.choice(DOCTORS), patient["name"], patient["code"],
+            f"{args.year}/{args.month:02d}/{day:02d}", random.choice(INSURANCE_VISIT),
+            f"TRK-EXTRA-{_ + 1:04d}",
         ])
 
     random.shuffle(his_rows)
@@ -145,23 +169,26 @@ def main() -> None:
 
     write_sheet(
         his_path,
-        ["نام بیمار", "تاریخ", "کد ملی", "نام پزشک", "شرح خدمت"],
+        ["نام پزشک", "نام و نام خانوادگی بیمار", "کد ملی بیمار", "تاریخ ویزیت",
+         "نوع خدمت", "مبلغ تعرفه", "مبلغ سهم بیمار", "مبلغ سهم سازمان"],
         his_rows,
         title="گزارش ویزیت‌های HIS",
-        widths=[24, 12, 16, 20, 28],
+        widths=[22, 24, 16, 13, 28, 16, 16, 18],
     )
     write_sheet(
         insurance_path,
-        ["کد ملی", "نام بیمار", "نوع نسخه", "تاریخ نسخه"],
+        ["نام پزشک", "نام و نام خانوادگی بیمار", "کد ملی بیمار", "تاریخ ویزیت",
+         "نوع خدمت", "کد رهگیری"],
         insurance_rows,
         title="گزارش ویزیت‌های بیمه",
-        widths=[16, 24, 20, 16],
+        widths=[22, 24, 16, 16, 20, 18],
     )
 
     print(f"فایل HIS ساخته شد: {his_path}  ({len(his_rows)} ردیف)")
     print(f"فایل بیمه ساخته شد: {insurance_path}  ({len(insurance_rows)} ردیف)")
-    print("در سامانه، پزشک را انتخاب و سال/ماه را روی "
-          f"{args.year}/{args.month:02d} تنظیم کنید، سپس این دو فایل را بارگذاری کنید.")
+    print("در سامانه سال/ماه را روی "
+          f"{args.year}/{args.month:02d} تنظیم کنید، «همهٔ پزشکان فایل — تفکیک خودکار» را انتخاب و "
+          "این دو فایل را بارگذاری کنید.")
 
 
 def write_sheet(path: Path, headers: list[str], rows: list[list], title: str, widths: list[int]) -> None:
