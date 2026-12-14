@@ -130,6 +130,27 @@ def plan_split(his_parsed: ParsedFile, insurance_parsed: ParsedFile, doctors: li
             "در فایل HIS هیچ ردیف معتبری برای پزشک مشخص پیدا نشد؛ همه ردیف‌های بیمه در پرونده «بیمه بدون پزشک» ثبت می‌شوند."
         )
 
+    bucket_index: list[tuple[DoctorBucket, set[str]]] = []
+    for bucket in plan.buckets:
+        keys = {bucket.key} if bucket.key and bucket.key != "unknown" else set()
+        if bucket.doctor:
+            keys |= _alias_keys(bucket.doctor)
+        if keys:
+            bucket_index.append((bucket, keys))
+
+    def match_bucket(name: str) -> DoctorBucket | None:
+        key = name_key(name)
+        if not key:
+            return None
+        for bucket, keys in bucket_index:
+            if key in keys:
+                return bucket
+        for bucket, keys in bucket_index:
+            for candidate in keys:
+                if min(len(candidate), len(key)) >= 5 and (candidate in key or key in candidate):
+                    return bucket
+        return None
+
     exact: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     by_day: dict[tuple[str, str], set[str]] = defaultdict(set)
     for bucket in plan.buckets:
@@ -141,6 +162,20 @@ def plan_split(his_parsed: ParsedFile, insurance_parsed: ParsedFile, doctors: li
             by_day[(record.patient_key, day)].add(bucket.key)
 
     for record in insurance_parsed.records:
+        # اگر فایل بیمه ستون نام پزشک دارد، همان ملاک اصلی تخصیص است
+        if record.doctor_name:
+            bucket = match_bucket(record.doctor_name)
+            if bucket is None:
+                key = name_key(record.doctor_name) or f"ins:{record.row_number}"
+                doctor = None if record.doctor_name == UNKNOWN_DOCTOR else _match_doctor(key, doctor_index)
+                bucket = DoctorBucket(raw_name=record.doctor_name, key=key, doctor=doctor)
+                plan.buckets.append(bucket)
+                keys = {key} if key else set()
+                if doctor:
+                    keys |= _alias_keys(doctor)
+                bucket_index.append((bucket, keys))
+            bucket.insurance.append(record)
+            continue
         if not record.patient_key or not record.date:
             plan.unassigned.append(record)
             continue

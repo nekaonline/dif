@@ -107,6 +107,11 @@ def _row_base(record: ParsedRecord, row_type: str, detail: str = "") -> dict:
         "doctor_name": record.doctor_name,
         "detail": detail,
         "source_row": record.row_number,
+        "tariff_amount": round(record.tariff_amount or 0, 2),
+        "patient_share": round(record.patient_share or 0, 2),
+        "organization_share": round(record.organization_share or 0, 2),
+        "tracking_code": record.tracking_code or "",
+        "insurance_tracking_code": "",
     }
 
 
@@ -120,6 +125,9 @@ def _pair_row(his: ParsedRecord | None, ins: ParsedRecord | None, row_type: str,
         row["source_row"] = his.row_number
     if ins:
         row["insurance_type"] = ins.service_text
+        row["insurance_tracking_code"] = ins.tracking_code or ""
+        if not row["tracking_code"]:
+            row["tracking_code"] = ins.tracking_code or ""
         if not row["patient_name"]:
             row["patient_name"] = ins.patient_name
     # دسته‌ی نمایش: اگر یک طرف مشخص است همان، وگرنه از طرف دیگر
@@ -349,6 +357,32 @@ def reconcile(his: ParsedFile, insurance: ParsedFile, options: ReconOptions | No
             }
         )
 
+    his_tariff_total = round(sum(r.tariff_amount for r in his.records), 2)
+    his_patient_total = round(sum(r.patient_share for r in his.records), 2)
+    his_org_total = round(sum(r.organization_share for r in his.records), 2)
+    matched_org = round(sum(r.get("organization_share", 0) for r in result.rows["matched"]), 2)
+    his_only_org = round(sum(r.get("organization_share", 0) for r in result.rows["his_only"]), 2)
+    duplicate_his_org = round(
+        sum(r.get("organization_share", 0) for r in result.rows["duplicate"] if r.get("side") == "HIS"), 2
+    )
+    service_org = round(sum(r.get("organization_share", 0) for r in result.rows["service_only"]), 2)
+    lost_org = round(his_only_org + duplicate_his_org + (service_org if options.exclude_services else 0), 2)
+    financial = {
+        "his_tariff_total": his_tariff_total,
+        "his_patient_share_total": his_patient_total,
+        "his_organization_share_total": his_org_total,
+        "matched_organization_share": matched_org,
+        "his_only_organization_share": his_only_org,
+        "duplicate_organization_share": duplicate_his_org,
+        "service_organization_share": service_org,
+        "lost_organization_share": lost_org,
+        "recovery_rate": round((matched_org / his_org_total * 100) if his_org_total else 0.0, 1),
+        "insurance_tracking_missing": insurance.stats.get("tracking_missing", 0),
+        "his_rows_without_amount": sum(
+            1 for r in his.records if not r.tariff_amount and not r.organization_share
+        ),
+    }
+
     stats = {
         "his_rows": his_total,
         "insurance_rows": ins_total,
@@ -361,6 +395,11 @@ def reconcile(his: ParsedFile, insurance: ParsedFile, options: ReconOptions | No
         "service_only": service_only_count,
         "mismatch_total": mismatch_total,
         "match_rate": match_rate,
+        "financial": financial,
+        "lost_amount": lost_org,
+        "his_amount_total": his_org_total,
+        "paid_amount": matched_org,
+        "recovery_rate": financial["recovery_rate"],
         "categories": category_breakdown,
         "duplicate_by_side": {"HIS": duplicate_counts.get("HIS", 0), "بیمه": duplicate_counts.get("بیمه", 0)},
         "options": {

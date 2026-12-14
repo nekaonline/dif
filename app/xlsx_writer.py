@@ -27,6 +27,10 @@ RECON_COLUMNS = {
         ("category_label", "دسته خدمت", 14),
         ("his_service", "خدمت در HIS", 34),
         ("doctor_name", "پزشک", 26),
+        ("tariff_amount", "مبلغ تعرفه", 16),
+        ("patient_share", "سهم بیمار", 16),
+        ("organization_share", "سهم سازمان", 18),
+        ("insurance_tracking_code", "کد رهگیری بیمه", 18),
         ("detail", "توضیح", 40),
     ],
     "insurance_only": [
@@ -37,6 +41,10 @@ RECON_COLUMNS = {
         ("category_label", "دسته خدمت", 14),
         ("insurance_type", "نوع نسخه در بیمه", 30),
         ("doctor_name", "پزشک", 26),
+        ("tariff_amount", "مبلغ تعرفه", 16),
+        ("patient_share", "سهم بیمار", 16),
+        ("organization_share", "سهم سازمان", 18),
+        ("insurance_tracking_code", "کد رهگیری بیمه", 18),
         ("detail", "توضیح", 40),
     ],
     "matched": [
@@ -48,6 +56,11 @@ RECON_COLUMNS = {
         ("his_service", "خدمت در HIS", 32),
         ("insurance_type", "نوع نسخه در بیمه", 30),
         ("doctor_name", "پزشک", 26),
+        ("tariff_amount", "مبلغ تعرفه", 16),
+        ("patient_share", "سهم بیمار", 16),
+        ("organization_share", "سهم سازمان", 18),
+        ("tracking_code", "کد رهگیری", 16),
+        ("insurance_tracking_code", "کد رهگیری بیمه", 18),
         ("detail", "توضیح", 34),
     ],
     "duplicate": [
@@ -60,6 +73,10 @@ RECON_COLUMNS = {
         ("his_service", "خدمت / نوع نسخه", 32),
         ("duplicate_count", "تعداد در روز", 12),
         ("doctor_name", "پزشک", 26),
+        ("tariff_amount", "مبلغ تعرفه", 16),
+        ("patient_share", "سهم بیمار", 16),
+        ("organization_share", "سهم سازمان", 18),
+        ("tracking_code", "کد رهگیری", 16),
         ("detail", "توضیح", 42),
     ],
     "service_only": [
@@ -70,9 +87,29 @@ RECON_COLUMNS = {
         ("category_label", "دسته خدمت", 14),
         ("his_service", "خدمت در HIS", 34),
         ("doctor_name", "پزشک", 26),
+        ("tariff_amount", "مبلغ تعرفه", 16),
+        ("patient_share", "سهم بیمار", 16),
+        ("organization_share", "سهم سازمان", 18),
         ("detail", "توضیح", 40),
     ],
+    "financial": [
+        ("case_label", "نوع مغایرت", 26),
+        ("patient_name", "نام و نام خانوادگی بیمار", 28),
+        ("national_code", "کد ملی", 14),
+        ("jalali_date", "تاریخ", 12),
+        ("doctor_name", "پزشک", 26),
+        ("category_label", "دسته خدمت", 14),
+        ("service_text", "خدمت", 32),
+        ("tariff_amount", "مبلغ تعرفه", 16),
+        ("patient_share", "سهم بیمار", 16),
+        ("organization_share", "سهم سازمان", 18),
+        ("tracking_code", "کد رهگیری", 16),
+        ("insurance_tracking_code", "کد رهگیری بیمه", 18),
+        ("detail", "توضیح", 38),
+    ],
 }
+
+MONEY_KEYS = ("tariff_amount", "patient_share", "organization_share")
 
 SHEET_TITLES = {
     "his_only": "ویزیت‌های موجود در HIS و غایب در بیمه",
@@ -80,6 +117,7 @@ SHEET_TITLES = {
     "matched": "ویزیت‌های مطابق (پس از حذف تکراری)",
     "duplicate": "ویزیت‌های تکراری",
     "service_only": "خدمات پزشکی HIS (جدا از ویزیت/دارو/پاراکلینیک)",
+    "financial": "حسابرسی مالی مغایرت‌ها",
 }
 
 SHEET_SHORT = {
@@ -88,6 +126,14 @@ SHEET_SHORT = {
     "matched": "مطابق",
     "duplicate": "تکراری",
     "service_only": "خدمات HIS",
+    "financial": "حسابرسی مالی",
+}
+
+CASE_LABELS = {
+    "his_only": "HIS بدون بیمه (در معرض زیان)",
+    "insurance_only": "بیمه بدون HIS",
+    "duplicate": "ردیف تکراری HIS",
+    "service_only": "خدمت بدون پوشش بیمه",
 }
 
 
@@ -137,6 +183,7 @@ def _write_table(
     color: str,
     number_columns: tuple[str, ...] = (),
     empty_message: str = "موردی یافت نشد.",
+    money_columns: tuple[str, ...] = (),
 ) -> int:
     header_row = start_row
     header_fill = PatternFill("solid", fgColor=color)
@@ -169,8 +216,10 @@ def _write_table(
                 vertical="center",
                 wrap_text=False,
             )
-            if isinstance(value, str) and key in ("national_code",):
+            if isinstance(value, str) and key in ("national_code", "tracking_code", "insurance_tracking_code"):
                 cell.number_format = "@"
+            if (key in MONEY_KEYS or key in money_columns) and isinstance(value, (int, float)):
+                cell.number_format = "#,##0"
             if i % 2 == 1:
                 cell.fill = stripe
     last_row = header_row + len(rows)
@@ -257,6 +306,41 @@ def _summary_sheet(ws: Worksheet, meta: dict, result: dict, color: str, accent: 
             ws.cell(row=r, column=c).border = BORDER
         r += 1
 
+    financial = stats.get("financial") or {}
+    if financial.get("his_organization_share_total") or financial.get("lost_organization_share"):
+        r += 1
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=columns)
+        head = ws.cell(row=r, column=1, value="خلاصه مالی (ریال)")
+        head.font = Font(name=FONT_NAME, size=11, bold=True, color="FFFFFF")
+        head.fill = PatternFill("solid", fgColor=accent)
+        head.alignment = Alignment(horizontal="center")
+        r += 1
+        money_rows = [
+            ("مجموع تعرفه HIS", financial.get("his_tariff_total", 0)),
+            ("مجموع سهم بیمار", financial.get("his_patient_share_total", 0)),
+            ("مجموع سهم سازمان در HIS", financial.get("his_organization_share_total", 0)),
+            ("سهم سازمان مغایرت‌های مطابق (بازیافت‌شده)", financial.get("matched_organization_share", 0)),
+            ("سهم سازمان HIS بدون بیمه", financial.get("his_only_organization_share", 0)),
+            ("سهم سازمان ردیف‌های تکراری HIS", financial.get("duplicate_organization_share", 0)),
+            ("سهم سازمان خدمات بدون پوشش", financial.get("service_organization_share", 0)),
+            ("مبلغ در معرض زیان (جمع)", financial.get("lost_organization_share", 0)),
+            ("نرخ بازیافت سهم سازمان", f"{financial.get('recovery_rate', 0)}%"),
+            ("بیمه بدون کد رهگیری", financial.get("insurance_tracking_missing", 0)),
+        ]
+        for label, value in money_rows:
+            lc = ws.cell(row=r, column=1, value=label)
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=3)
+            lc.font = Font(name=FONT_NAME, size=10, color="1E293B")
+            lc.alignment = Alignment(horizontal="right")
+            vc = ws.cell(row=r, column=4, value=_safe(value))
+            vc.font = Font(name=FONT_NAME, size=10, bold=True, color=color)
+            vc.alignment = Alignment(horizontal="center")
+            if isinstance(value, (int, float)):
+                vc.number_format = "#,##0"
+            for c in range(1, 5):
+                ws.cell(row=r, column=c).border = BORDER
+            r += 1
+
     categories = stats.get("categories") or []
     if categories:
         r += 1
@@ -315,7 +399,7 @@ def _summary_sheet(ws: Worksheet, meta: dict, result: dict, color: str, accent: 
     _page_setup(ws)
 
 
-EXPORT_PARTS = ("his_only", "insurance_only", "matched", "duplicate", "service_only")
+EXPORT_PARTS = ("his_only", "insurance_only", "matched", "duplicate", "service_only", "financial")
 
 PART_LABELS = {
     "his_only": "HIS بدون بیمه",
@@ -323,7 +407,25 @@ PART_LABELS = {
     "matched": "ویزیت‌های مطابق",
     "duplicate": "ویزیت‌های تکراری",
     "service_only": "خدمات HIS",
+    "financial": "حسابرسی مالی",
 }
+
+
+def build_financial_rows(rows_by_type: dict[str, list[dict]]) -> list[dict]:
+    """ترکیب همه مغایرت‌های مالی در یک فهرست واحد برای حسابرسی."""
+    combined: list[dict] = []
+    for row_type in ("his_only", "duplicate", "service_only", "insurance_only"):
+        for original in rows_by_type.get(row_type, []):
+            row = dict(original)
+            if row_type == "duplicate" and row.get("side") != "HIS":
+                continue
+            row["case_label"] = CASE_LABELS.get(row_type, row_type)
+            row["service_text"] = row.get("his_service") or row.get("insurance_type") or ""
+            combined.append(row)
+    combined.sort(
+        key=lambda r: (r.get("jalali_date", ""), -(r.get("organization_share") or 0), r.get("patient_name", ""))
+    )
+    return combined
 
 
 def write_part_workbook(path: str | Path, meta: dict, part: str, rows: list[dict]) -> Path:
@@ -354,7 +456,7 @@ def write_part_workbook(path: str | Path, meta: dict, part: str, rows: list[dict
         rows,
         start_row=next_row + 1,
         color=color,
-        number_columns=("national_code", "duplicate_count", "jalali_date"),
+        number_columns=("national_code", "duplicate_count", "jalali_date") + MONEY_KEYS,
         empty_message="برای این بخش موردی ثبت نشده است؛ یعنی مغایرتی در این دسته وجود ندارد.",
     )
     _page_setup(sheet)
@@ -375,9 +477,12 @@ def write_recon_workbook(path: str | Path, meta: dict, result: dict) -> Path:
     summary.title = "خلاصه"
     _summary_sheet(summary, meta, result, color, accent)
 
-    for key in ("his_only", "insurance_only", "matched", "duplicate", "service_only"):
-        rows = result.get("rows", {}).get(key, [])
-        if key in ("service_only",) and not rows:
+    for key in ("his_only", "insurance_only", "matched", "duplicate", "service_only", "financial"):
+        if key == "financial":
+            rows = build_financial_rows(result.get("rows", {}))
+        else:
+            rows = result.get("rows", {}).get(key, [])
+        if key in ("service_only", "financial") and not rows:
             continue
         sheet = workbook.create_sheet(SHEET_SHORT[key])
         columns = RECON_COLUMNS[key]
@@ -397,7 +502,7 @@ def write_recon_workbook(path: str | Path, meta: dict, result: dict) -> Path:
             rows,
             start_row=next_row + 1,
             color=color,
-            number_columns=("national_code", "duplicate_count", "jalali_date"),
+            number_columns=("national_code", "duplicate_count", "jalali_date") + MONEY_KEYS,
             empty_message="برای این بخش موردی ثبت نشده است؛ یعنی مغایرتی در این دسته وجود ندارد.",
         )
         _page_setup(sheet)
@@ -415,6 +520,7 @@ def write_recon_workbook(path: str | Path, meta: dict, result: dict) -> Path:
         ("۳", "شیت «مطابق»: ویزیت‌هایی که در هر دو سامانه ثبت شده‌اند و پس از حذف موارد تکراری باقی مانده‌اند."),
         ("۴", "شیت «تکراری»: بیمار در یک روز بیش از یک ویزیت/دارو/پاراکلینیک داشته است. خدمات پزشکی از این قاعده مستثناست."),
         ("۵", "شیت «خدمات HIS»: خدمات پزشکی که ذاتاً معادل نسخه در بیمه ندارند و به‌صورت جداگانه گزارش شده‌اند."),
+        ("۶", "شیت «حسابرسی مالی»: همه مغایرت‌ها همراه مبلغ تعرفه، سهم بیمار و سهم سازمان؛ مبلغ در معرض زیان بیمارستان مجموع سهم سازمان ردیف‌های بدون پوشش بیمه است."),
         ("", ""),
         ("", "نکته: تاریخ‌ها شمسی و بر اساس ماه/سال انتخاب‌شده در برنامه هستند."),
     ]
@@ -471,6 +577,7 @@ def write_report_workbook(
         start_row=next_row + 1,
         color=color,
         number_columns=tuple(c["key"] for c in columns if c.get("align") == "center"),
+        money_columns=tuple(c["key"] for c in columns if c.get("type") == "money"),
     )
     sheet.cell(row=1, column=1).value = _safe(f"{report.get('title', 'گزارش')} — {hospital_name}")
     _page_setup(sheet)
@@ -520,13 +627,27 @@ def write_template_workbook(kind: str, theme_id: str | None = None) -> bytes:
     sheet.title = "قالب"
 
     if kind == "his":
-        headers = ["نام و نام خانوادگی", "تاریخ (روز/ماه)", "کد ملی", "نام پزشک", "خدمت"]
-        example = ["علی رضایی", "15/09", "0012345678", "دکتر علیرضا محمدی", "ویزیت"]
-        note = "تاریخ در فایل HIS به‌صورت روز/ماه شمسی وارد می‌شود؛ سال از انتخاب کاربر در برنامه گرفته می‌شود."
+        headers = [
+            "نام پزشک", "نام و نام خانوادگی بیمار", "کد ملی بیمار", "تاریخ ویزیت",
+            "نوع خدمت", "مبلغ تعرفه", "مبلغ سهم بیمار", "مبلغ سهم سازمان",
+        ]
+        example = [
+            "دکتر علیرضا محمدی", "علی رضایی", "0012345678", "15/09", "ویزیت",
+            2500000, 500000, 2000000,
+        ]
+        note = (
+            "تاریخ در فایل HIS می‌تواند روز/ماه یا کامل باشد؛ سال از انتخاب کاربر در برنامه گرفته می‌شود. "
+            "مبلغ تعرفه، سهم بیمار و سهم سازمان به ریال وارد شوند."
+        )
     else:
-        headers = ["کد ملی بیمار", "نام و نام خانوادگی بیمار", "نوع نسخه", "تاریخ نسخه"]
-        example = ["0012345678", "علی رضایی", "ویزیت", "1403/09/15"]
-        note = "تاریخ نسخه به‌صورت شمسی کامل (سال/ماه/روز) وارد می‌شود."
+        headers = [
+            "نام پزشک", "نام و نام خانوادگی بیمار", "کد ملی بیمار", "تاریخ ویزیت",
+            "نوع خدمت", "کد رهگیری",
+        ]
+        example = [
+            "دکتر علیرضا محمدی", "علی رضایی", "0012345678", "1403/09/15", "ویزیت", "1234567890",
+        ]
+        note = "تاریخ نسخه به‌صورت شمسی کامل (سال/ماه/روز) وارد می‌شود؛ کد رهگیری برای حسابرسی مالی استفاده می‌شود."
 
     sheet.sheet_view.rightToLeft = True
     for idx, header in enumerate(headers, start=1):

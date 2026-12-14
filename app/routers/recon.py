@@ -41,6 +41,7 @@ from ..serializers import discrepancy_dict, doctor_dict, run_dict
 from ..xlsx_writer import (
     EXPORT_PARTS,
     PART_LABELS,
+    build_financial_rows,
     write_part_workbook,
     write_recon_workbook,
     write_template_workbook,
@@ -121,11 +122,27 @@ def _aggregate_summary(results: list[dict]) -> dict:
     keys = ("his_rows", "insurance_rows", "matched", "his_only", "insurance_only",
             "duplicate", "service_only", "mismatch_total")
     totals = {key: 0 for key in keys}
+    money_keys = ("his_amount_total", "paid_amount", "lost_amount",
+                  "his_tariff_total", "patient_share_total")
     for stats in results:
         for key in keys:
             totals[key] += int(stats.get(key, 0) or 0)
+    for key in money_keys:
+        totals[key] = 0.0
+    for stats in results:
+        financial = stats.get("financial") or {}
+        totals["his_amount_total"] += financial.get("his_organization_share_total", 0) or 0
+        totals["paid_amount"] += financial.get("matched_organization_share", 0) or 0
+        totals["lost_amount"] += financial.get("lost_organization_share", 0) or 0
+        totals["his_tariff_total"] += financial.get("his_tariff_total", 0) or 0
+        totals["patient_share_total"] += financial.get("his_patient_share_total", 0) or 0
+    for key in money_keys:
+        totals[key] = round(totals[key], 2)
     denominator = totals["matched"] + totals["his_only"] + totals["insurance_only"]
     totals["match_rate"] = round((totals["matched"] / denominator * 100) if denominator else 0.0, 1)
+    totals["recovery_rate"] = round(
+        (totals["paid_amount"] / totals["his_amount_total"] * 100) if totals["his_amount_total"] else 0.0, 1
+    )
     return totals
 
 
@@ -544,7 +561,7 @@ def _execute_split(
             created_doctors.append(bucket.doctor.full_name)
         warnings = []
         if created:
-            warnings.append(f"پزشک «{bucket.doctor.full_name}» به‌طور خودکار از فایل HIS ساخته شد.")
+            warnings.append(f"پزشک «{bucket.doctor.full_name}» به‌طور خودکار از فایل ساخته شد.")
         elif bucket.doctor is None and bucket.can_create:
             skipped.append(bucket.raw_name)
             warnings.append(
@@ -781,6 +798,10 @@ def run_records(run_id: int, source: str = "his", page: int = 1, page_size: int 
                 "category_label": CATEGORY_LABELS.get(item.category, item.category),
                 "service_text": item.service_text,
                 "doctor_name": item.doctor_name,
+                "tariff_amount": float(item.tariff_amount or 0),
+                "patient_share": float(item.patient_share or 0),
+                "organization_share": float(item.organization_share or 0),
+                "tracking_code": item.tracking_code or "",
                 "raw": json.loads(item.raw or "{}"),
             }
             for item in items
@@ -807,7 +828,8 @@ def export_run(run_id: int, part: str | None = None, db: Session = Depends(get_d
     stamp = datetime.now().strftime('%Y%m%d%H%M%S')
     if part:
         path = TEMP_DIR / f"export_run_{run_id}_{part}_{stamp}.xlsx"
-        write_part_workbook(path, meta, part, rows.get(part, []))
+        part_rows = build_financial_rows(rows) if part == "financial" else rows.get(part, [])
+        write_part_workbook(path, meta, part, part_rows)
         filename = f"moghayerat_{run.year}_{run.month:02d}_{part}_{run.id}.xlsx"
         display = f"{PART_LABELS[part]}_{_safe_name(run.doctor_name)}_{run.year}_{run.month:02d}.xlsx"
         detail = f"دریافت خروجی «{PART_LABELS[part]}»"

@@ -124,7 +124,10 @@ def to_number(value):
         return None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
-    text = to_ascii_digits(value).replace(",", "").replace("،", "").strip()
+    text = to_ascii_digits(value)
+    for token in ("٬", ",", "،", " ", "\u200c", "ریال", "ريال", "تومان", "تومن"):
+        text = text.replace(token, "")
+    text = text.replace("٫", ".").strip()
     try:
         return float(text)
     except ValueError:

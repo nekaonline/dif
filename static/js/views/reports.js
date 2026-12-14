@@ -1,6 +1,6 @@
-/* گزارش‌های تحلیلی (۱۰ گزارش) با نمودار، جدول، خروجی اکسل و چاپ */
+/* گزارش‌های تحلیلی (۱۳ گزارش، شامل سه گزارش مالی) با نمودار، جدول، خروجی اکسل و چاپ */
 import { api, query } from '../api.js';
-import ui, { icon, esc, fa, faYear, pct, toast } from '../ui.js';
+import ui, { icon, esc, fa, faYear, money, pct, toast } from '../ui.js';
 import { drawChartIn, destroyAllCharts } from '../charts.js';
 
 const REPORT_ICONS = {
@@ -14,6 +14,9 @@ const REPORT_ICONS = {
   his_vs_insurance: 'compare',
   weekday: 'calendar',
   monthly_performance: 'chart',
+  financial_loss: 'coins',
+  financial_monthly: 'trend',
+  financial_details: 'list',
 };
 
 async function render(root, ctx) {
@@ -30,7 +33,7 @@ async function render(root, ctx) {
     <div class="page-head">
       <div>
         <h1>گزارش‌های تحلیلی</h1>
-        <p>ده گزارش کاربردی از مغایرت‌های ثبت‌شده؛ همه گزارش‌ها قابل چاپ و خروجی اکسل هستند.</p>
+        <p>سیزده گزارش کاربردی از مغایرت‌های ثبت‌شده، شامل سه گزارش مالی؛ همه گزارش‌ها قابل چاپ و خروجی اکسل هستند.</p>
       </div>
     </div>
     <div class="report-layout">
@@ -190,6 +193,7 @@ async function render(root, ctx) {
             let display = value;
             if (column.type === 'percent') display = pct(value);
             else if (column.type === 'number') display = fa(value ?? 0);
+            else if (column.type === 'money') display = `${money(value ?? 0)} ریال`;
             else display = esc(value ?? '');
             return `<td class="${column.align === 'center' ? 'num' : ''}">${display}</td>`;
           }).join('')}</tr>`).join('')}

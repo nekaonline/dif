@@ -7,13 +7,14 @@ from datetime import date
 
 from .classifier import UNKNOWN, ServiceClassifier, category_label
 from .columns import DetectionResult, ParseError, preview_rows
-from .jalali import jalali_str, parse_jalali_date
+from .jalali import MONTH_NAMES, jalali_str, parse_jalali_date
 from .normalize import (
     cell_str,
     name_key,
     national_code_is_valid,
     normalize_name,
     normalize_national_code,
+    to_number,
 )
 
 _TOTAL_MARKERS = ("جمع کل", "جمع", "total", "مجموع", "ردیف خالی")
@@ -32,6 +33,10 @@ class ParsedRecord:
     category: str
     service_text: str
     doctor_name: str
+    tariff_amount: float = 0.0
+    patient_share: float = 0.0
+    organization_share: float = 0.0
+    tracking_code: str = ""
     raw: dict = field(default_factory=dict)
 
 
@@ -105,8 +110,13 @@ def parse_records(
     out_of_period = 0
     other_doctor = 0
     total_rows = 0
+    detected_periods: Counter = Counter()
     unknown_services: Counter = Counter()
     category_counts: Counter = Counter()
+    tariff_total = 0.0
+    patient_total = 0.0
+    organization_total = 0.0
+    tracking_missing = 0
 
     for idx in range(data_start, len(rows)):
         row = rows[idx]
@@ -139,6 +149,8 @@ def parse_records(
             else:
                 invalid_dates += 1
             continue
+        if jy is not None and jm is not None:
+            detected_periods[(jy, jm)] += 1
         if filter_period:
             if jy is not None and jy != year:
                 out_of_period += 1
@@ -181,6 +193,14 @@ def parse_records(
         if not key:
             continue
 
+        tariff_amount = to_number(values.get("tariff_amount")) or 0.0
+        patient_share = to_number(values.get("patient_share")) or 0.0
+        organization_share = to_number(values.get("organization_share")) or 0.0
+        tracking_code = cell_str(values.get("tracking_code"))
+        tariff_total += tariff_amount
+        patient_total += patient_share
+        organization_total += organization_share
+
         records.append(
             ParsedRecord(
                 row_number=idx + 1,
@@ -194,6 +214,10 @@ def parse_records(
                 category=category,
                 service_text=service_text,
                 doctor_name=doctor_name,
+                tariff_amount=tariff_amount,
+                patient_share=patient_share,
+                organization_share=organization_share,
+                tracking_code=tracking_code,
                 raw={k: cell_str(v) for k, v in values.items()},
             )
         )
@@ -201,12 +225,30 @@ def parse_records(
     if not records:
         detail = (
             f"ردیف داده‌ی معتبر: {total_rows}، تاریخ نامعتبر: {invalid_dates}، "
-            f"تاریخ خالی: {missing_dates}، خارج از بازه‌ی انتخابی: {out_of_period}"
+            f"تاریخ خالی: {missing_dates}، خارج از بازه‌ی انتخابی: {out_of_period}، "
+            f"مربوط به پزشک دیگر: {other_doctor}"
         )
-        raise ParseError(
-            "هیچ ردیف معتبری از فایل خوانده نشد.",
-            detail + " — بازه‌ی ماه/سال و ستون تاریخ را بررسی کنید.",
-        )
+        hint = " — بازه‌ی ماه/سال و ستون تاریخ را بررسی کنید."
+        if total_rows == 0:
+            hint = (
+                " — هیچ ردیف داده‌ای زیر ردیف عنوان پیدا نشد؛ «مشاهده جزئیات فایل‌ها و نقشه ستون‌ها» را باز کنید "
+                "و ردیف عنوان و ستون‌های انتخاب‌شده را بررسی کنید."
+            )
+        if other_doctor:
+            hint += " همه‌ی ردیف‌ها به پزشک دیگری تعلق دارند؛ گزینهٔ «همهٔ پزشکان فایل — تفکیک خودکار» را انتخاب کنید."
+        if (
+            out_of_period
+            and month is not None
+            and len(detected_periods) == 1
+            and sum(detected_periods.values()) == out_of_period
+        ):
+            found_year, found_month = next(iter(detected_periods))
+            raise ParseError(
+                f"همهٔ ردیف‌های فایل مربوط به {MONTH_NAMES[found_month - 1]} {found_year} هستند.",
+                f"دورهٔ انتخابی ({MONTH_NAMES[month - 1]} {year}) با تاریخ فایل هم‌خوانی ندارد؛ "
+                f"ماه و سال را مطابق فایل انتخاب کنید. {detail}",
+            )
+        raise ParseError("هیچ ردیف معتبری از فایل خوانده نشد.", detail + hint)
 
     if invalid_dates:
         warnings.append(f"{invalid_dates} ردیف به دلیل تاریخ نامعتبر نادیده گرفته شد.")
@@ -224,6 +266,9 @@ def parse_records(
     if not national_code:
         pass
 
+    if source == "insurance":
+        tracking_missing = sum(1 for r in records if not r.tracking_code)
+
     stats = {
         "rows": total_rows,
         "accepted": len(records),
@@ -236,6 +281,10 @@ def parse_records(
         "categories": {category_label(k): v for k, v in category_counts.items()},
         "date_order": order,
         "header_row": detection.header_row,
+        "tariff_total": round(tariff_total, 2),
+        "patient_share_total": round(patient_total, 2),
+        "organization_share_total": round(organization_total, 2),
+        "tracking_missing": tracking_missing,
     }
 
     unknown_sorted = [name for name, _ in unknown_services.most_common(50)]

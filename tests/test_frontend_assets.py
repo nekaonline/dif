@@ -35,3 +35,22 @@ def test_wizard_exposes_split_and_learning_modes():
     settings = (ROOT / "static/js/views/settings.js").read_text(encoding="utf-8")
     assert 'data-f="auto_learn_services"' in settings
     assert 'data-f="auto_create_doctors"' in settings
+
+
+def test_financial_columns_are_exposed_in_ui():
+    """ستون‌های مالی باید در ویزارد، جزئیات پرونده، داشبورد و گزارش‌ها دیده شوند."""
+    wizard = (ROOT / "static/js/views/recon-new.js").read_text(encoding="utf-8")
+    for field in ("tariff_amount", "patient_share", "organization_share", "tracking_code"):
+        assert field in wizard, f"{field} در ویزارد نیست"
+    assert "financialPills" in wizard
+
+    detail = (ROOT / "static/js/views/run-detail.js").read_text(encoding="utf-8")
+    assert "organization_share" in detail and "insurance_tracking_code" in detail
+    assert "key: 'financial'" in detail
+
+    dashboard = (ROOT / "static/js/views/dashboard.js").read_text(encoding="utf-8")
+    assert "lost_amount_year" in dashboard
+    assert "charts.financial" in dashboard
+
+    reports = (ROOT / "static/js/views/reports.js").read_text(encoding="utf-8")
+    assert "financial_loss" in reports and "money(value" in reports
