@@ -210,6 +210,12 @@ async function render(root, ctx) {
           <label class="checkbox"><input type="checkbox" data-f="include_other_doctors" ${comparison.include_other_doctors ? 'checked' : ''}>
             <span class="txt"><strong>ردیف‌های سایر پزشکان در فایل HIS هم بررسی شود</strong>
               <span>در حالت خاموش، فقط ردیف‌های پزشک انتخاب‌شده پردازش می‌شوند.</span></span></label>
+          <label class="checkbox"><input type="checkbox" data-f="auto_learn_services" ${comparison.auto_learn_services !== false ? 'checked' : ''}>
+            <span class="txt"><strong>یادگیری خودکار خدمات جدید</strong>
+              <span>خدمات موجود در فایل که در کاتالوگ نیستند و دسته‌شان قابل تشخیص است، خودکار به کاتالوگ اضافه می‌شوند.</span></span></label>
+          <label class="checkbox"><input type="checkbox" data-f="auto_create_doctors" ${comparison.auto_create_doctors !== false ? 'checked' : ''}>
+            <span class="txt"><strong>ساخت خودکار پزشکان ناشناخته در تفکیک فایل چندپزشکی</strong>
+              <span>اگر فایل چند پزشک داشته باشد و پزشکی در سیستم ثبت نشده باشد، با نام همان فایل ساخته می‌شود.</span></span></label>
           <label class="checkbox"><input type="checkbox" data-f="filter_period" ${comparison.filter_period !== false ? 'checked' : ''}>
             <span class="txt"><strong>فقط ردیف‌های ماه و سال انتخاب‌شده</strong></span></label>
           <div class="form-actions"><button class="btn btn-primary" data-save>${icon('check', 16)} ذخیره قواعد</button></div>
@@ -225,6 +231,8 @@ async function render(root, ctx) {
         exclude_services: content.querySelector('[data-f="exclude_services"]').checked,
         count_duplicates_as_mismatch: content.querySelector('[data-f="count_duplicates_as_mismatch"]').checked,
         include_other_doctors: content.querySelector('[data-f="include_other_doctors"]').checked,
+        auto_learn_services: content.querySelector('[data-f="auto_learn_services"]').checked,
+        auto_create_doctors: content.querySelector('[data-f="auto_create_doctors"]').checked,
         filter_period: content.querySelector('[data-f="filter_period"]').checked,
       };
       await save({ comparison: payload }, event.currentTarget);

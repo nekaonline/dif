@@ -61,7 +61,9 @@ POST /api/recon/execute {temp_id, options}
 | `app/excel_reader.py` | انتخاب شیت داده، خواندن xlsx (openpyxl) و xls (xlrd)، نرمال‌سازی سلول‌ها |
 | `app/parsers.py` | تبدیل ردیف به `ParsedRecord`، فیلتر بازه/پزشک، آمار و هشدارها |
 | `app/reconcile.py` | تطبیق روزبه‌روز، تکراری‌ها، خدمات، آمار و ماتریس دسته‌ها |
-| `app/recon_service.py` | `analyze_files`، `persist_run`، ذخیره آپلود، `MONTH_NAMES` |
+| `app/recon_service.py` | `analyze_files` (با `split_doctors`)، `persist_run` (با `doctor_name_override`)، ذخیره آپلود، `MONTH_NAMES` |
+| `app/doctor_split.py` | `plan_split`: گروه‌بندی ردیف‌های HIS بر اساس پزشک، تطبیق با `Doctor.alias_set()`، تخصیص بیمه بر اساس بیمار/روز/دسته، ساخت پزشک ناشناخته در اجرا |
+| `app/learning.py` | `collect_service_candidates` / `apply_service_candidates`: یادگیری خدمات جدید با جلوگیری از تکرار کلید نرمال‌شده |
 | `app/analytics.py` | `dashboard_data` و ده گزارش؛ `reports_catalog()` |
 | `app/xlsx_writer.py` | خروجی کامل و تک‌شیتی مغایرت (`write_recon_workbook` / `write_part_workbook`) و خروجی گزارش‌ها |
 | `app/backups.py` | ساخت ZIP، بازگردانی، پشتیبان خودکار، پاک‌سازی قدیمی‌ها |
@@ -132,6 +134,20 @@ GET /api/meta (عمومی)
 - خدمات (اگر جدا شده باشند) همه در `service_only` می‌آیند.
 - آمار: `matched`, `his_only`, `insurance_only`, `duplicate`, `service_only`, `mismatch_total`, `match_rate = matched/(matched+his_only+insurance_only)`، `categories`، `duplicate_by_side`.
 
+### تفکیک چند پزشک (`doctor_split.plan_split`)
+- ردیف‌های HIS با `name_key(doctor_name)` گروه می‌شوند (نام نمایشی بدون «دکتر» ذخیره می‌شود).
+- تطبیق گروه با پزشک: ابتدا تطابق دقیق با `full_name`/`aliases`، سپس تطبیق زیررشته‌ای با حداقل ۵ کاراکتر.
+- تطبیق ناموفق = پزشک جدید؛ هنگام اجرا اگر `auto_create_doctors` روشن باشد پزشک با نام فایل و `aliases=raw_name` ساخته می‌شود.
+- بیمه با کلید `(patient_key, date, category)` به گروه تخصیص می‌یابد؛ اگر پیدا نشد با `(patient_key, date)`. بیش از یک کاندید = مبهم.
+- ردیف‌های بی‌پزشک/مبهم در پروندهٔ «بیمه بدون پزشک» (`doctor=None`, `doctor_name_override`) ذخیره می‌شوند.
+- هر گروه با `dataclasses.replace` روی `ParsedFile` و `reconcile` مستقل محاسبه می‌شود؛ فایل‌های خام برای هر پرونده کپی می‌شوند.
+
+### یادگیری خدمات (`learning.py`)
+- فقط خدماتی که `classifier.classify` برایشان دستهٔ غیر `UNKNOWN` و دلیل غیر `catalog_fuzzy` می‌دهد کاندید می‌شوند.
+- پیش‌نمایش فقط کاندیدها را نشان می‌دهد و **نباید** بنویسد؛ `_learn_services(..., apply=False)`.
+- اجرا با `apply_service_candidates` و `source="auto"` اضافه می‌کند؛ یگانگی با `catalog_items.normalized`.
+- متن‌های کاملاً ناشناخته در UI با انتخاب دسته و دکمهٔ «+» به کاتالوگ اضافه می‌شوند.
+
 ## ۷. افزودن قابلیت
 
 ### گزارش جدید
@@ -181,6 +197,10 @@ node --check static/js/app.js      # (اختیاری) سینتکس ماژول‌
 | fetch نسبی | `api.js` مسیر نسبی می‌فرستد؛ در تست‌های Node باید به مبدأ سرور تبدیل شود |
 | تاریخ در `Run` | `Run` هم `period` رشته‌ای دارد و هم `year/month`؛ گزارش‌ها به `year/month` تکیه می‌کنند |
 | داده نمونه | با `DIF_SEED_DEMO=0` یا `python run.py --no-demo` غیرفعال می‌شود؛ حذف از UI هم ممکن است |
+| یادگیری در پیش‌نمایش | `apply_service_candidates` در پیش‌نمایش commit نمی‌شود ولی flush می‌کند؛ برای پیش‌نمایش همیشه `apply=False` بدهید تا نوشتن رخ ندهد |
+| ساخت پزشک در اجرای تفکیک | `persist_run` هر پرونده را commit می‌کند؛ Batch تفکیک اتمیک نیست. پیش از `persist_run` همهٔ خطاهای ممکن را بررسی کنید |
+| نام پزشک تکراری | پزشک ساخته‌شده باید `aliases=raw_name` بگیرد تا اجرای بعدی همان گروه را دقیق تطبیق دهد |
+| حق بیمه بدون پزشک | ردیف‌های تخصیص‌نیافته نباید حذف شوند؛ پروندهٔ «بیمه بدون پزشک» با `doctor_id=NULL` ساخته می‌شود و در فیلتر پزشکان نمی‌آید |
 
 ## ۱۰. عملکرد
 

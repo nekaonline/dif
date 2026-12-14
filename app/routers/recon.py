@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -15,11 +16,14 @@ from sqlalchemy.orm import Session
 
 from ..classifier import CATEGORY_LABELS, ServiceClassifier
 from ..columns import ParseError
+from ..doctor_split import UNASSIGNED_DOCTOR, plan_split
 from ..config import APP_VERSION, TEMP_DIR
 from ..db import get_db, get_settings, load_catalog
 from ..deps import audit, get_current_user, require
 from ..jalali import today_jalali
+from ..learning import apply_service_candidates, collect_service_candidates
 from ..models import Discrepancy, Doctor, Run, RunRecord, User
+from ..normalize import normalize_text
 from ..recon_service import (
     MONTH_NAMES,
     analyze_files,
@@ -32,7 +36,7 @@ from ..recon_service import (
     save_upload,
     validate_extension,
 )
-from ..reconcile import ReconOptions
+from ..reconcile import ReconOptions, reconcile
 from ..serializers import discrepancy_dict, doctor_dict, run_dict
 from ..xlsx_writer import (
     EXPORT_PARTS,
@@ -52,6 +56,7 @@ class ExecutePayload(BaseModel):
     options: dict = {}
     his_override: dict | None = None
     insurance_override: dict | None = None
+    split_doctors: bool | None = None
 
 
 class StatusPayload(BaseModel):
@@ -88,17 +93,67 @@ def _error(exc: ParseError) -> HTTPException:
     return HTTPException(status_code=422, detail=detail)
 
 
+def _options_payload(options: ReconOptions) -> dict:
+    return {
+        "exclude_services": options.exclude_services,
+        "category_match_mode": options.category_match_mode,
+        "count_duplicates_as_mismatch": options.count_duplicates_as_mismatch,
+        "max_per_category_per_day": options.max_per_category_per_day,
+        "match_mode": options.match_mode,
+        "date_order": options.date_order,
+        "include_other_doctors": options.include_other_doctors,
+        "filter_period": options.filter_period,
+        "auto_learn_services": options.auto_learn_services,
+        "auto_create_doctors": options.auto_create_doctors,
+    }
+
+
+def _new_doctor_name(raw_name: str) -> str:
+    clean = normalize_text(raw_name)
+    if not clean:
+        return "پزشک بدون نام"
+    if any(word in clean for word in ("دکتر", "کلینیک", "بیمارستان", "مرکز", "درمانگاه", "مطب")):
+        return clean
+    return f"دکتر {clean}"
+
+
+def _aggregate_summary(results: list[dict]) -> dict:
+    keys = ("his_rows", "insurance_rows", "matched", "his_only", "insurance_only",
+            "duplicate", "service_only", "mismatch_total")
+    totals = {key: 0 for key in keys}
+    for stats in results:
+        for key in keys:
+            totals[key] += int(stats.get(key, 0) or 0)
+    denominator = totals["matched"] + totals["his_only"] + totals["insurance_only"]
+    totals["match_rate"] = round((totals["matched"] / denominator * 100) if denominator else 0.0, 1)
+    return totals
+
+
+def _learn_services(db: Session, analysis: dict, options: ReconOptions,
+                    classifier: ServiceClassifier, *, apply: bool = True) -> list[dict]:
+    """خدمات جدید قابل یادگیری را برمی‌گرداند و در صورت apply، به کاتالوگ اضافه می‌کند."""
+    if not options.auto_learn_services:
+        return []
+    candidates = collect_service_candidates([analysis.get("his"), analysis.get("insurance")], classifier)
+    if not apply:
+        return candidates
+    added = apply_service_candidates(db, candidates)
+    added_keys = {item.normalized for item in added}
+    return [candidate for candidate in candidates if candidate["normalized"] in added_keys]
+
+
 @router.post("/recon/preview")
 def preview(
     request: Request,
     his_file: UploadFile | None = File(None),
     insurance_file: UploadFile | None = File(None),
-    doctor_id: int = Form(...),
+    doctor_id: int = Form(0),
     year: int = Form(...),
     month: int = Form(...),
     options: str = Form("{}"),
     mappings: str = Form("{}"),
     temp_id: str = Form(""),
+    split_doctors: int | None = Form(None),
     db: Session = Depends(get_db),
     user: User = Depends(require("recon.run")),
 ):
@@ -106,9 +161,6 @@ def preview(
         raise HTTPException(status_code=400, detail="سال شمسی نامعتبر است.")
     if not 1 <= month <= 12:
         raise HTTPException(status_code=400, detail="ماه شمسی نامعتبر است.")
-    doctor = db.get(Doctor, doctor_id)
-    if not doctor:
-        raise HTTPException(status_code=404, detail="پزشک انتخاب‌شده پیدا نشد.")
 
     try:
         extra_options = json.loads(options or "{}")
@@ -124,13 +176,6 @@ def preview(
     except (json.JSONDecodeError, ValueError):
         mapping_payload = {}
 
-    recon_options = _merged_options(db, extra_options)
-    settings = get_settings(db)
-    classifier = ServiceClassifier(
-        load_catalog(db),
-        fuzzy_threshold=float(settings.get("catalog", {}).get("fuzzy_threshold", 0.9) or 0.9),
-    )
-
     # بازاستفاده از فایل‌های بارگذاری‌شده قبلی (تحلیل مجدد با نقشه ستون‌ها)
     existing_meta = None
     if temp_id:
@@ -141,9 +186,28 @@ def preview(
         existing_meta = json.loads(meta_file.read_text(encoding="utf-8"))
         if existing_meta.get("created_by") != user.id and user.role != "admin":
             raise HTTPException(status_code=403, detail="این بارگذاری متعلق به کاربر دیگری است.")
-        temp_dir = candidate
-        his_path = next(iter(sorted(candidate.glob("his_*"))), None)
-        insurance_path = next(iter(sorted(candidate.glob("insurance_*"))), None)
+
+    if split_doctors is None:
+        split = bool(existing_meta and existing_meta.get("split_doctors"))
+    else:
+        split = bool(split_doctors)
+    doctor = None
+    if not split:
+        doctor = db.get(Doctor, doctor_id)
+        if not doctor:
+            raise HTTPException(status_code=404, detail="پزشک انتخاب‌شده پیدا نشد.")
+
+    recon_options = _merged_options(db, extra_options)
+    settings = get_settings(db)
+    classifier = ServiceClassifier(
+        load_catalog(db),
+        fuzzy_threshold=float(settings.get("catalog", {}).get("fuzzy_threshold", 0.9) or 0.9),
+    )
+
+    if existing_meta:
+        temp_dir = TEMP_DIR / temp_id
+        his_path = next(iter(sorted(temp_dir.glob("his_*"))), None)
+        insurance_path = next(iter(sorted(temp_dir.glob("insurance_*"))), None)
         if not his_path or not insurance_path:
             raise HTTPException(status_code=410, detail="فایل‌های بارگذاری‌شده پیدا نشد؛ دوباره تلاش کنید.")
         his_filename = existing_meta.get("his_filename", his_path.name)
@@ -173,7 +237,14 @@ def preview(
             options=recon_options,
             his_override=mapping_payload.get("his"),
             insurance_override=mapping_payload.get("insurance"),
+            parse_only=split,
+            split_doctors=split,
         )
+        if split and "doctor_name" not in analysis["his_detection"].mapping:
+            raise ParseError(
+                "ستون «نام پزشک» در فایل HIS شناسایی نشد.",
+                "برای تفکیک خودکار چند پزشک، ستون نام پزشک لازم است؛ از «نقشه ستون‌ها» آن را مشخص کنید یا حالت تک‌پزشک را انتخاب کنید.",
+            )
     except ParseError as exc:
         if existing_meta:
             raise _error(exc) from None
@@ -186,7 +257,8 @@ def preview(
         raise HTTPException(status_code=500, detail=f"خطای غیرمنتظره در پردازش فایل: {exc}") from exc
 
     meta = {
-        "doctor_id": doctor.id,
+        "doctor_id": doctor.id if doctor else 0,
+        "split_doctors": split,
         "year": year,
         "month": month,
         "his_filename": his_filename,
@@ -196,26 +268,88 @@ def preview(
     }
     (temp_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
+    if split:
+        plan = plan_split(analysis["his"], analysis["insurance"], db.execute(select(Doctor)).scalars().all())
+        if not plan.buckets and not (plan.unassigned or plan.ambiguous):
+            if not existing_meta:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            raise HTTPException(status_code=422, detail="هیچ ردیف معتبری در فایل‌ها برای تفکیک بین پزشکان پیدا نشد.")
+        doctor_payloads = []
+        stats_list = []
+        for bucket in plan.buckets:
+            group = dict(analysis)
+            group["his"] = replace(analysis["his"], records=bucket.records)
+            group["insurance"] = replace(analysis["insurance"], records=bucket.insurance)
+            group["recon"] = reconcile(group["his"], group["insurance"], recon_options)
+            stats_list.append(group["recon"].stats)
+            doctor_payloads.append({**bucket.to_dict(), "summary": group["recon"].stats})
+        if plan.unassigned or plan.ambiguous:
+            group = dict(analysis)
+            group["his"] = replace(analysis["his"], records=[])
+            group["insurance"] = replace(analysis["insurance"], records=plan.unassigned + plan.ambiguous)
+            group["recon"] = reconcile(group["his"], group["insurance"], recon_options)
+            stats_list.append(group["recon"].stats)
+        learned = _learn_services(db, analysis, recon_options, classifier, apply=False)
+        total_summary = _aggregate_summary(stats_list)
+        total_summary.update({
+            "doctors": len(plan.buckets),
+            "new_doctors": len(plan.new_doctors),
+            "unassigned_insurance": len(plan.unassigned),
+            "ambiguous_insurance": len(plan.ambiguous),
+        })
+        warnings = list(plan.warnings)
+        if learned:
+            warnings.append(
+                f"{len(learned)} خدمت جدید در فایل‌ها شناسایی شد و با «ثبت نهایی» به کاتالوگ اضافه می‌شود: "
+                + "، ".join(item["name"] for item in learned[:5])
+                + (" و ..." if len(learned) > 5 else "")
+            )
+        unknown_services = sorted(set(
+            list(analysis["his"].unknown_services or []) + list(analysis["insurance"].unknown_services or [])
+        ))[:100]
+        return {
+            "temp_id": temp_dir.name,
+            "split_doctors": True,
+            "doctor": None,
+            "period": _period(year, month),
+            "his": {**detection_payload(analysis["his_detection"], analysis["his"]), "sheet": analysis["his_sheet"]},
+            "insurance": {**detection_payload(analysis["insurance_detection"], analysis["insurance"]), "sheet": analysis["insurance_sheet"]},
+            "summary": total_summary,
+            "doctors": doctor_payloads,
+            "unassigned": {"count": len(plan.unassigned), "ambiguous": len(plan.ambiguous)},
+            "learned_services": learned,
+            "learned_count": len(learned),
+            "unknown_services": unknown_services,
+            "warnings": warnings,
+            "options": _options_payload(recon_options),
+            "date_orders": {
+                "his": analysis["his_detection"].date_order,
+                "insurance": analysis["insurance_detection"].date_order,
+            },
+        }
+
     recon = analysis["recon"]
+    learned = _learn_services(db, analysis, recon_options, classifier, apply=False)
+    warnings = list(recon.warnings)
+    if learned:
+        warnings.append(
+            f"{len(learned)} خدمت جدید در فایل‌ها شناسایی شد و به کاتالوگ اضافه می‌شود: "
+            + "، ".join(item["name"] for item in learned[:5])
+            + (" و ..." if len(learned) > 5 else "")
+        )
     return {
         "temp_id": temp_dir.name,
+        "split_doctors": False,
         "doctor": doctor_dict(doctor),
         "period": _period(year, month),
         "his": {**detection_payload(analysis["his_detection"], analysis["his"]), "sheet": analysis["his_sheet"]},
         "insurance": {**detection_payload(analysis["insurance_detection"], analysis["insurance"]), "sheet": analysis["insurance_sheet"]},
         "summary": recon.stats,
-        "warnings": recon.warnings,
+        "warnings": warnings,
         "unknown_values": recon.unknown_values,
-        "options": {
-            "exclude_services": recon_options.exclude_services,
-            "category_match_mode": recon_options.category_match_mode,
-            "count_duplicates_as_mismatch": recon_options.count_duplicates_as_mismatch,
-            "max_per_category_per_day": recon_options.max_per_category_per_day,
-            "match_mode": recon_options.match_mode,
-            "date_order": recon_options.date_order,
-            "include_other_doctors": recon_options.include_other_doctors,
-            "filter_period": recon_options.filter_period,
-        },
+        "learned_services": learned,
+        "learned_count": len(learned),
+        "options": _options_payload(recon_options),
         "date_orders": {
             "his": analysis["his_detection"].date_order,
             "insurance": analysis["insurance_detection"].date_order,
@@ -238,9 +372,12 @@ def execute(payload: ExecutePayload, request: Request, db: Session = Depends(get
     if not his_path or not insurance_path:
         raise HTTPException(status_code=410, detail="فایل‌های بارگذاری‌شده پیدا نشد؛ دوباره تلاش کنید.")
 
-    doctor = db.get(Doctor, meta["doctor_id"])
-    if not doctor:
-        raise HTTPException(status_code=404, detail="پزشک پیدا نشد.")
+    split = bool(meta.get("split_doctors")) or bool(payload.split_doctors)
+    doctor = None
+    if not split:
+        doctor = db.get(Doctor, meta.get("doctor_id"))
+        if not doctor:
+            raise HTTPException(status_code=404, detail="پزشک پیدا نشد.")
 
     recon_options = _merged_options(db, payload.options)
     settings = get_settings(db)
@@ -259,11 +396,34 @@ def execute(payload: ExecutePayload, request: Request, db: Session = Depends(get
             options=recon_options,
             his_override=payload.his_override,
             insurance_override=payload.insurance_override,
+            parse_only=split,
+            split_doctors=split,
         )
+        if split and "doctor_name" not in analysis["his_detection"].mapping:
+            raise ParseError(
+                "ستون «نام پزشک» در فایل HIS شناسایی نشد.",
+                "برای تفکیک خودکار چند پزشک، ستون نام پزشک لازم است.",
+            )
     except ParseError as exc:
         raise _error(exc) from None
 
+    if split:
+        try:
+            return _execute_split(
+                db, payload=payload, request=request, user=user, meta=meta,
+                his_path=his_path, insurance_path=insurance_path,
+                analysis=analysis, options=recon_options, classifier=classifier,
+            )
+        except ParseError as exc:
+            raise _error(exc) from None
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            raise HTTPException(status_code=500, detail=f"ذخیره پرونده‌ها با خطا مواجه شد: {exc}") from exc
+
     try:
+        learned = _learn_services(db, analysis, recon_options, classifier)
         run = persist_run(
             db,
             doctor=doctor,
@@ -276,6 +436,9 @@ def execute(payload: ExecutePayload, request: Request, db: Session = Depends(get
             analysis=analysis,
             options=recon_options,
             created_by=user.id,
+            extra_warnings=(
+                [f"{len(learned)} خدمت جدید به کاتالوگ اضافه شد."] if learned else None
+            ),
         )
     except Exception as exc:  # noqa: BLE001
         db.rollback()
@@ -287,15 +450,159 @@ def execute(payload: ExecutePayload, request: Request, db: Session = Depends(get
         f"مغایرت: {analysis['recon'].stats.get('his_only', 0) + analysis['recon'].stats.get('insurance_only', 0)}",
         request,
     )
+    if learned:
+        audit(
+            db, user, "learn_services", "catalog", "",
+            "یادگیری خودکار خدمات: " + "، ".join(item["name"] for item in learned[:20]),
+            request,
+        )
     db.commit()
     shutil.rmtree(temp_dir, ignore_errors=True)
 
     return {
         "run": run_dict(run),
         "summary": analysis["recon"].stats,
-        "warnings": analysis["recon"].warnings,
+        "warnings": json.loads(run.warnings or "[]"),
         "unknown_values": analysis["recon"].unknown_values,
+        "learned_services": learned,
+        "learned_count": len(learned),
         "message": "مغایرت‌گیری با موفقیت انجام و در پایگاه داده ذخیره شد.",
+    }
+
+
+def _execute_split(
+    db: Session,
+    *,
+    payload: ExecutePayload,
+    request: Request,
+    user: User,
+    meta: dict,
+    his_path: Path,
+    insurance_path: Path,
+    analysis: dict,
+    options: ReconOptions,
+    classifier: ServiceClassifier,
+) -> dict:
+    """ساخت یک پرونده برای هر پزشک موجود در فایل و یک پرونده برای ردیف‌های بی‌پزشک."""
+    year, month = int(meta["year"]), int(meta["month"])
+    doctors = db.execute(select(Doctor)).scalars().all()
+    plan = plan_split(analysis["his"], analysis["insurance"], doctors)
+    if not plan.buckets and not (plan.unassigned or plan.ambiguous):
+        raise ParseError("هیچ ردیف معتبری برای تفکیک بین پزشکان پیدا نشد.")
+
+    learned = _learn_services(db, analysis, options, classifier)
+    runs: list[dict] = []
+    created_doctors: list[str] = []
+    skipped: list[str] = []
+
+    def store(bucket_records: list, bucket_insurance: list, doctor: Doctor | None,
+              override: str | None, warnings: list[str]) -> dict:
+        group = dict(analysis)
+        group["his"] = replace(analysis["his"], records=bucket_records)
+        group["insurance"] = replace(analysis["insurance"], records=bucket_insurance)
+        group["recon"] = reconcile(group["his"], group["insurance"], options)
+        run = persist_run(
+            db,
+            doctor=doctor,
+            year=year,
+            month=month,
+            his_temp=his_path,
+            insurance_temp=insurance_path,
+            his_filename=meta["his_filename"],
+            insurance_filename=meta["insurance_filename"],
+            analysis=group,
+            options=options,
+            created_by=user.id,
+            doctor_name_override=override,
+            extra_warnings=warnings,
+        )
+        audit(
+            db, user, "run_reconciliation", "run", run.id,
+            f"تفکیک خودکار — {run.doctor_name} — {format_period(year, month)} | "
+            f"HIS: {len(bucket_records)} | بیمه: {len(bucket_insurance)}",
+            request,
+        )
+        return {
+            "run": run_dict(run),
+            "summary": group["recon"].stats,
+            "his_rows": len(bucket_records),
+            "insurance_rows": len(bucket_insurance),
+        }
+
+    for bucket in plan.buckets:
+        created = False
+        if bucket.doctor is None and bucket.can_create and options.auto_create_doctors:
+            bucket.doctor = Doctor(
+                full_name=_new_doctor_name(bucket.raw_name),
+                aliases=bucket.raw_name,
+                notes="ایجاد خودکار هنگام تفکیک فایل چندپزشکی",
+                is_active=True,
+            )
+            db.add(bucket.doctor)
+            db.flush()
+            created = True
+            created_doctors.append(bucket.doctor.full_name)
+        warnings = []
+        if created:
+            warnings.append(f"پزشک «{bucket.doctor.full_name}» به‌طور خودکار از فایل HIS ساخته شد.")
+        elif bucket.doctor is None and bucket.can_create:
+            skipped.append(bucket.raw_name)
+            warnings.append(
+                "این پزشک در سیستم ثبت نشده و ساخت خودکار پزشک خاموش است؛ "
+                "پرونده بدون اتصال به پزشک ثبت شد تا ردیف‌ها از دست نروند."
+            )
+        elif not bucket.can_create:
+            warnings.append("نام پزشک در ردیف‌های این پرونده مشخص نبود؛ پرونده بدون پزشک ثبت شد.")
+
+        runs.append(store(bucket.records, bucket.insurance, bucket.doctor,
+                          None if bucket.doctor else bucket.display_name, warnings))
+
+    unassigned_records = plan.unassigned + plan.ambiguous
+    if unassigned_records:
+        warnings = []
+        if plan.unassigned:
+            warnings.append(f"{len(plan.unassigned)} ردیف بیمه به هیچ پزشکی تخصیص نیافت.")
+        if plan.ambiguous:
+            warnings.append(f"{len(plan.ambiguous)} ردیف بیمه بین چند پزشک مشترک بود و قابل تخصیص قطعی نبود.")
+        runs.append(store([], unassigned_records, None, UNASSIGNED_DOCTOR, warnings))
+
+    if not runs:
+        raise HTTPException(status_code=422, detail="هیچ پرونده‌ای ساخته نشد؛ فایل‌ها ردیف معتبری نداشتند.")
+
+    if created_doctors:
+        audit(
+            db, user, "auto_create_doctors", "doctor", "",
+            "پزشکان ساخته‌شده در تفکیک خودکار: " + "، ".join(created_doctors),
+            request,
+        )
+    if learned:
+        audit(
+            db, user, "learn_services", "catalog", "",
+            "یادگیری خودکار خدمات در تفکیک: " + "، ".join(item["name"] for item in learned[:20]),
+            request,
+        )
+    db.commit()
+    shutil.rmtree(TEMP_DIR / payload.temp_id, ignore_errors=True)
+
+    warnings = list(plan.warnings)
+    if skipped:
+        warnings.append(
+            "این پزشکان در سیستم ثبت نشدند (ساخت خودکار خاموش بود) و پرونده‌شان بدون اتصال به پزشک ذخیره شد: "
+            + "، ".join(skipped[:10])
+        )
+    if learned:
+        warnings.append(f"{len(learned)} خدمت جدید به کاتالوگ اضافه شد.")
+
+    return {
+        "split_doctors": True,
+        "runs": runs,
+        "summary": _aggregate_summary([item["summary"] for item in runs]),
+        "created_doctors": created_doctors,
+        "learned_services": learned,
+        "learned_count": len(learned),
+        "skipped_doctors": skipped,
+        "warnings": warnings,
+        "message": f"{len(runs)} پرونده مغایرت برای پزشکان فایل ساخته و ذخیره شد.",
     }
 
 
